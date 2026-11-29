@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { parseGitHubUrl } from './analysis.validator.js';
+import { objectId } from './common.js';
 import { BadRequestError } from '../Utils/errors/AppError.js';
 import type { PrAnalyzeInput } from '../Services/index.js';
 
@@ -14,7 +15,6 @@ import type { PrAnalyzeInput } from '../Services/index.js';
  * canonical `{ owner, name, prNumber? }` the service consumes (and rejects a
  * non-PR-shaped payload with a client-friendly message).
  */
-const objectId = z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid id');
 
 export const createPrSchema = {
   body: z.union([
