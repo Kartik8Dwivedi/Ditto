@@ -1,9 +1,7 @@
 import { z } from 'zod';
 
+import { objectId } from './common.js';
 import { BadRequestError } from '../Utils/errors/AppError.js';
-
-/** Reusable Mongo ObjectId validator. */
-const objectId = z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid id');
 
 /** POST /analyze — the pasted repo URL. Parsed richly by {@link parseGitHubUrl}. */
 export const analyzeSchema = {
