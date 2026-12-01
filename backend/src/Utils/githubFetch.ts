@@ -7,48 +7,19 @@ import { fetchWithRetry } from './fetchWithRetry.js';
 const isAbortLikeError = (error: unknown): boolean =>
   error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError');
 
-const isTimeoutError = (error: unknown): boolean =>
-  error instanceof Error && error.name === 'TimeoutError';
-
 const githubTimeoutError = (): AppError =>
   new AppError(
     `GitHub request timed out after ${AppConfig.GITHUB_TIMEOUT_MS}ms. Retry the request; if it persists, check GitHub availability and network connectivity.`,
     StatusCodes.GATEWAY_TIMEOUT
   );
 
-/**
- * Abort when either source fires. `dispose` removes the listeners so a
- * long-lived caller signal is not left holding a listener after the request
- * settles. AbortSignal.any() would compose the two, but it does not expose
- * cleanup on the success path.
- */
-const composeSignals = (
-  caller: AbortSignal,
-  timeout: AbortSignal
-): { signal: AbortSignal; dispose: () => void } => {
-  if (caller.aborted || timeout.aborted) {
-    const controller = new AbortController();
-    controller.abort((caller.aborted ? caller : timeout).reason);
-    return { signal: controller.signal, dispose: () => {} };
-  }
-
-  const controller = new AbortController();
-  const onAbort = (event: Event) => {
-    controller.abort((event.currentTarget as AbortSignal).reason);
-  };
-  caller.addEventListener('abort', onAbort);
-  timeout.addEventListener('abort', onAbort);
-  return {
-    signal: controller.signal,
-    dispose: () => {
-      caller.removeEventListener('abort', onAbort);
-      timeout.removeEventListener('abort', onAbort);
-    },
-  };
-};
-
-const causedByTimeout = (error: unknown, timeoutSignal: AbortSignal): boolean =>
-  timeoutSignal.aborted && (error === timeoutSignal.reason || isTimeoutError(error));
+/** True only when the composed signal was aborted by our wall-clock timeout first. */
+const causedByOurTimeout = (
+  error: unknown,
+  timeoutSignal: AbortSignal,
+  composed: AbortSignal
+): boolean =>
+  composed.aborted && (composed.reason === timeoutSignal.reason || error === timeoutSignal.reason);
 
 /** Fetch GitHub with bounded retries and a hard wall-clock timeout. */
 export const fetchGithub = async (
@@ -56,33 +27,23 @@ export const fetchGithub = async (
   init?: RequestInit
 ): Promise<Response> => {
   const timeoutSignal = AbortSignal.timeout(AppConfig.GITHUB_TIMEOUT_MS);
+  const signal = init?.signal ? AbortSignal.any([init.signal, timeoutSignal]) : timeoutSignal;
 
-  if (!init?.signal) {
-    try {
-      return await fetchWithRetry(input, {
-        ...init,
-        signal: timeoutSignal,
-      });
-    } catch (error) {
-      if (isAbortLikeError(error)) {
-        throw githubTimeoutError();
-      }
-      throw error;
-    }
-  }
-
-  const { signal, dispose } = composeSignals(init.signal, timeoutSignal);
   try {
     return await fetchWithRetry(input, {
       ...init,
       signal,
     });
   } catch (error) {
-    if (causedByTimeout(error, timeoutSignal)) {
+    if (!init?.signal) {
+      if (isAbortLikeError(error)) {
+        throw githubTimeoutError();
+      }
+      throw error;
+    }
+    if (causedByOurTimeout(error, timeoutSignal, signal)) {
       throw githubTimeoutError();
     }
     throw error;
-  } finally {
-    dispose();
   }
 };

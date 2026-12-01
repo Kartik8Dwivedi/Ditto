@@ -134,16 +134,46 @@ describe('fetchGithub with a caller signal', () => {
     });
   });
 
-  it('does not leak an abort listener on the caller signal after the request settles', async () => {
-    const controller = new AbortController();
-    fetchWithRetry.mockImplementation(async (_input, init: RequestInit | undefined) => {
-      expect(init?.signal).toBeDefined();
-      expect(init?.signal).not.toBe(controller.signal);
-      expect(init?.signal?.aborted).toBe(false);
-      expect(controller.signal.aborted).toBe(false);
-      expect(getEventListeners(controller.signal, 'abort').length).toBeGreaterThan(0);
+  it('keeps cancellation attached after headers so a later abort can cancel the body', async () => {
+    let passed: AbortSignal | undefined;
+    fetchWithRetry.mockImplementation(async (_input, init) => {
+      passed = init?.signal;
       return new Response('ok');
     });
+    const controller = new AbortController();
+
+    await fetchGithub(URL, { signal: controller.signal });
+
+    expect(passed?.aborted).toBe(false);
+    controller.abort();
+    expect(passed?.aborted).toBe(true);
+    expect(passed?.reason).toBe(controller.signal.reason);
+  });
+
+  it("does not relabel the caller's TimeoutError as a GitHub timeout if the GitHub timeout later fires", async () => {
+    mockConfig.GITHUB_TIMEOUT_MS = 25;
+    const controller = new AbortController();
+    const callerTimeout = new DOMException(
+      'The operation was aborted due to timeout',
+      'TimeoutError'
+    );
+
+    fetchWithRetry.mockImplementation(async (_input, init) => {
+      const signal = init?.signal;
+      if (!signal) throw new Error('expected a signal');
+      controller.abort(callerTimeout);
+      expect(signal.reason).toBe(callerTimeout);
+      // Keep the event loop alive so the unref'd GitHub timeout can also fire.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      throw signal.reason;
+    });
+
+    await expect(fetchGithub(URL, { signal: controller.signal })).rejects.toBe(callerTimeout);
+  });
+
+  it('does not leak a strong abort listener on the caller signal', async () => {
+    const controller = new AbortController();
+    fetchWithRetry.mockResolvedValue(new Response('ok'));
 
     await fetchGithub(URL, { signal: controller.signal });
 
