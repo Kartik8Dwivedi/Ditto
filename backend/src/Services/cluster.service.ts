@@ -40,7 +40,7 @@ export const SIMILARITY_THRESHOLD = 0.75;
  */
 export const MERGE_FLOOR = 0.7;
 
-/** Scores within this distance of the maximum are resolved by member index. */
+/** Scores this close are checked with direct means to preserve baseline merge choices. */
 const MERGE_TIE_TOLERANCE = 1e-12;
 
 /**
@@ -297,7 +297,6 @@ const averageLinkage = (
   }
 
   const members: number[][] = component.map((_c, i) => [i]);
-  const minimumMember = component.map((_c, i) => i);
 
   // order = list of living group IDs after merges. Sparse: [0, 1, 2, 5] after groups 3,4 merged.
   const order: number[] = members.map((_m, i) => i);
@@ -305,10 +304,8 @@ const averageLinkage = (
   for (;;) {
     let bestI = -1;
     let bestJ = -1;
-    let highestScore = -Infinity;
-    let selectedScore = -Infinity;
-    let selectedFirstMember = -1;
-    let selectedSecondMember = -1;
+    let highestScore = threshold;
+    const candidateMerges: { i: number; j: number; score: number }[] = [];
 
     for (let i = 0; i < order.length; i += 1) {
       const si = order[i];
@@ -317,40 +314,51 @@ const averageLinkage = (
         if (members[si].length + members[sj].length > maxSize) continue;
 
         const s = gs[si * n + sj];
-        if (!(s >= threshold)) continue;
+        if (s < threshold - MERGE_TIE_TOLERANCE) continue;
 
-        const firstMember = Math.min(minimumMember[si], minimumMember[sj]);
-        const secondMember = Math.max(minimumMember[si], minimumMember[sj]);
-        const precedesSelected =
-          firstMember < selectedFirstMember ||
-          (firstMember === selectedFirstMember && secondMember < selectedSecondMember);
-
-        if (bestI === -1) {
+        if (s > highestScore) {
           highestScore = s;
-          selectedScore = s;
-          bestI = i;
-          bestJ = j;
-          selectedFirstMember = firstMember;
-          selectedSecondMember = secondMember;
-        } else if (s > highestScore) {
-          highestScore = s;
-          if (highestScore - selectedScore > MERGE_TIE_TOLERANCE || precedesSelected) {
-            selectedScore = s;
-            bestI = i;
-            bestJ = j;
-            selectedFirstMember = firstMember;
-            selectedSecondMember = secondMember;
+          for (let candidate = candidateMerges.length - 1; candidate >= 0; candidate -= 1) {
+            if (candidateMerges[candidate].score < highestScore - MERGE_TIE_TOLERANCE) {
+              candidateMerges.splice(candidate, 1);
+            }
           }
-        } else if (
-          (s === highestScore || highestScore - s <= MERGE_TIE_TOLERANCE) &&
-          precedesSelected
-        ) {
-          selectedScore = s;
-          bestI = i;
-          bestJ = j;
-          selectedFirstMember = firstMember;
-          selectedSecondMember = secondMember;
         }
+        if (s >= highestScore - MERGE_TIE_TOLERANCE) {
+          candidateMerges.push({ i, j, score: s });
+        }
+      }
+    }
+
+    if (candidateMerges.length === 0) break;
+
+    const hasNearTie =
+      candidateMerges.length > 1 && candidateMerges.some(({ score }) => score !== highestScore);
+    const bestIsNearThreshold = highestScore - threshold <= MERGE_TIE_TOLERANCE;
+    let bestDirectScore = threshold;
+
+    for (const candidate of candidateMerges) {
+      const si = order[candidate.i];
+      const sj = order[candidate.j];
+      const score =
+        hasNearTie || bestIsNearThreshold
+          ? (() => {
+              let total = 0;
+              for (const left of members[si]) {
+                for (const right of members[sj]) {
+                  total += simOf(component[left], component[right]);
+                }
+              }
+              return total / (members[si].length * members[sj].length);
+            })()
+          : candidate.score;
+
+      // Candidates are visited in the original group order; >= preserves the
+      // baseline's deterministic last-pair-wins rule for exact score ties.
+      if (score >= bestDirectScore) {
+        bestDirectScore = score;
+        bestI = candidate.i;
+        bestJ = candidate.j;
       }
     }
 
@@ -362,7 +370,6 @@ const averageLinkage = (
     const oldSizeB = members[sj].length;
 
     members[si] = members[si].concat(members[sj]);
-    minimumMember[si] = Math.min(minimumMember[si], minimumMember[sj]);
     order.splice(bestJ, 1);
 
     // Lance-Williams update: recompute group-pair similarities with weighted average.

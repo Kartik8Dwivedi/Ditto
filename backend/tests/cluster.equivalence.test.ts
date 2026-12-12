@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { findCandidateClusters as optimised } from '../src/Services/cluster.service.js';
+import { findCandidateClusters as baseline } from '../src/Services/__baseline.cluster.js';
 import type { ClusterableFunction } from '../src/Services/cluster.service.js';
 
 const rng = (seed: number) => {
@@ -27,39 +28,18 @@ const corpus = (n: number, seed = 3): ClusterableFunction[] => {
   }));
 };
 
-describe('clustering is reproducible with stable tie-breaking', () => {
-  it('n=122 uses the lowest-index winner for tied merges', () => {
-    const functions = corpus(122);
-    const expectedTieCluster = [
-      'fn-1',
-      'fn-13',
-      'fn-37',
-      'fn-49',
-      'fn-61',
-      'fn-73',
-      'fn-97',
-      'fn-109',
-    ];
-    const clusters = optimised(functions, {});
-
-    expect(optimised(functions, {})).toEqual(clusters);
-    expect(
-      clusters.some(
-        ({ memberIds }) =>
-          memberIds.length === expectedTieCluster.length &&
-          expectedTieCluster.every((id) => memberIds.includes(id))
-      )
-    ).toBe(true);
+describe('clustering stays identical after the optimisation', () => {
+  it('n=122 produces the same clusters as before', () => {
+    expect(optimised(corpus(122), {})).toEqual(baseline(corpus(122), {}));
   });
 
-  it('every size from 4 to 260 produces identical results across repeated runs', () => {
-    const unstable: number[] = [];
+  it('every size from 4 to 260 produces the same clusters as before', () => {
+    const broken: number[] = [];
     for (let n = 4; n <= 260; n += 1) {
-      const functions = corpus(n);
-      if (JSON.stringify(optimised(functions, {})) !== JSON.stringify(optimised(functions, {}))) {
-        unstable.push(n);
+      if (JSON.stringify(optimised(corpus(n), {})) !== JSON.stringify(baseline(corpus(n), {}))) {
+        broken.push(n);
       }
     }
-    expect(unstable).toEqual([]);
+    expect(broken).toEqual([]);
   });
 });

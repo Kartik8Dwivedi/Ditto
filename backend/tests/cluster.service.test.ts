@@ -137,7 +137,7 @@ describe('findCandidateClusters', () => {
     }
   });
 
-  it('resolves floating-point merge ties consistently by lowest member index', () => {
+  it('resolves floating-point merge ties consistently in baseline scan order', () => {
     let state = 3;
     const random = () => {
       state = (state * 1664525 + 1013904223) >>> 0;
@@ -158,16 +158,7 @@ describe('findCandidateClusters', () => {
         language: i % 7 === 0 ? 'python' : 'ts',
       })
     );
-    const expectedTieCluster = [
-      'fn-1',
-      'fn-13',
-      'fn-37',
-      'fn-49',
-      'fn-61',
-      'fn-73',
-      'fn-97',
-      'fn-109',
-    ];
+    const expectedTieCluster = ['fn-10', 'fn-115', 'fn-25', 'fn-55', 'fn-70', 'fn-85'];
 
     const clusters = findCandidateClusters(functions);
 
