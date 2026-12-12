@@ -40,10 +40,12 @@
     "openai": "^6.48.0",
     "p-limit": "^7.3.0",
     "pyodide": "^314.0.7",
+    "rolldown": "^0.4.1-alpha.17",
     "tar-stream": "^3.2.0",
     "tree-sitter": "^0.25.1",
     "tree-sitter-python": "^0.25.0",
     "ts-morph": "^28.0.0",
+    "vitest": "^0.32.0",
     "zod": "^4.4.3"
   },
   "devDependencies": {
@@ -60,7 +62,6 @@
     "prettier": "^3.4.2",
     "tsx": "^4.19.2",
     "typescript": "^5.7.3",
-    "typescript-eslint": "^8.20.0",
-    "vitest": "^4.1.10"
+    "typescript-eslint": "^8.20.0"
   }
 }

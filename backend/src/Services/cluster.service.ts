@@ -147,6 +147,26 @@ const dot = (a: number[], b: number[]): number => {
   return sum;
 };
 
+/** Tie-breaker for equally‑scored candidate merges. Returns >0 if group j should win over group i. */
+const tieBreak = (
+  a: number[],
+  b: number[],
+  usable: ClusterableFunction[],
+  component: number[]
+): number => {
+  const getIds = (group: number[]): string[] =>
+    group.map((local) => usable[component[local]].id);
+  const idsA = getIds(a).sort();
+  const idsB = getIds(b).sort();
+  for (let k = 0; k < Math.min(idsA.length, idsB.length); k += 1) {
+    if (idsA[k] < idsB[k]) return -1;
+    if (idsA[k] > idsB[k]) return 1;
+  }
+  if (idsA.length < idsB.length) return -1;
+  if (idsA.length > idsB.length) return 1;
+  return 0;
+};
+
 /** `string | null` and `String` are the same claim about shape. */
 const normaliseType = (type: string): string =>
   type
@@ -231,7 +251,8 @@ const averageLinkage = (
   component: number[],
   simOf: (a: number, b: number) => number,
   threshold: number,
-  maxSize: number
+  maxSize: number,
+  usable: ClusterableFunction[]
 ): number[][] => {
   // Local dense sim table over the component's members.
   const n = component.length;
@@ -260,7 +281,7 @@ const averageLinkage = (
       for (let j = i + 1; j < groups.length; j += 1) {
         if (groups[i].length + groups[j].length > maxSize) continue;
         const s = groupSim(groups[i], groups[j]);
-        if (s >= best) {
+        if (s > best || (s === best && tieBreak(groups[i], groups[j], usable, component) > 0)) {
           best = s;
           bestI = i;
           bestJ = j;
@@ -362,9 +383,9 @@ export const findCandidateClusters = (
   }
 
   const clusters: CandidateCluster[] = [];
-  for (const component of components.values()) {
+    for (const component of components.values()) {
     if (component.length < 2) continue;
-    for (const group of averageLinkage(component, simOf, threshold, maxClusterSize)) {
+    for (const group of averageLinkage(component, simOf, threshold, maxClusterSize, usable)) {
       const modules = new Set(group.map((index) => moduleOf(usable[index].file ?? '')));
       const languages = new Set(group.map((index) => usable[index].language));
       clusters.push({
