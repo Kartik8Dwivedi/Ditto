@@ -1,7 +1,6 @@
 import { z } from 'zod';
 
-/** Reusable Mongo ObjectId validator. */
-const objectId = z.string().regex(/^[0-9a-fA-F]{24}$/, 'Invalid id');
+import { objectId } from './common.js';
 
 export const repoIdSchema = {
   params: z.object({ repoId: objectId }),
