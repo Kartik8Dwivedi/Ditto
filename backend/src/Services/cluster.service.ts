@@ -40,6 +40,9 @@ export const SIMILARITY_THRESHOLD = 0.75;
  */
 export const MERGE_FLOOR = 0.7;
 
+/** Scores this close are checked with direct means to preserve baseline merge choices. */
+const MERGE_TIE_TOLERANCE = 1e-12;
+
 /**
  * The flagship is handed a small cluster and never more. Larger than the earlier
  * 5 because a generous threshold forms bigger candidates; still small enough
@@ -91,7 +94,7 @@ export interface ClusterableFunction {
   outputs: string[];
   /** Repo-relative path, used to prioritise cross-module clusters. Optional. */
   file?: string;
-  language: 'ts' | 'python'
+  language: 'ts' | 'python';
 }
 
 export interface CandidateCluster {
@@ -103,6 +106,13 @@ export interface CandidateCluster {
   languageCount?: number;
 }
 
+export interface ClusteringStats {
+  components: number;
+  largestComponent: number;
+  pairsComputed: number;
+  ms: number;
+}
+
 export interface ClusterOptions {
   /** Average-linkage merge threshold. */
   threshold?: number;
@@ -111,6 +121,7 @@ export interface ClusterOptions {
   maxClusterSize?: number;
   maxClusters?: number;
   crossLanguage?: 'allow' | 'deny';
+  onStats?: (stats: ClusteringStats) => void;
 }
 
 /**
@@ -145,6 +156,45 @@ const dot = (a: number[], b: number[]): number => {
   let sum = 0;
   for (let i = 0; i < a.length; i += 1) sum += a[i] * b[i];
   return sum;
+};
+
+interface PreparedFunction {
+  fn: ClusterableFunction;
+  arityBucket: number;
+  inputs: string[];
+  outputs: string[];
+}
+
+const prepareFunction = (fn: ClusterableFunction): PreparedFunction => ({
+  fn,
+  arityBucket: arityBucket(fn.arity),
+  inputs: fn.inputs.map(normaliseType),
+  outputs: fn.outputs.map(normaliseType),
+});
+
+const preparedTypesMatch = (left: string, right: string): boolean =>
+  WILDCARD_TYPES.has(left) || WILDCARD_TYPES.has(right) || left === right;
+
+const isPreparedCompatible = (
+  a: PreparedFunction,
+  b: PreparedFunction,
+  crossLanguage?: 'allow' | 'deny'
+): boolean => {
+  if (crossLanguage === 'deny' && a.fn.language !== b.fn.language) return false;
+  if (a.fn.isPure !== b.fn.isPure) return false;
+  if (a.arityBucket !== b.arityBucket) return false;
+
+  const outputsOverlap =
+    a.outputs.length === 0 ||
+    b.outputs.length === 0 ||
+    a.outputs.some((left) => b.outputs.some((right) => preparedTypesMatch(left, right)));
+  if (!outputsOverlap) return false;
+
+  const shared = Math.min(a.inputs.length, b.inputs.length);
+  for (let i = 0; i < shared; i += 1) {
+    if (!preparedTypesMatch(a.inputs[i], b.inputs[i])) return false;
+  }
+  return true;
 };
 
 /** `string | null` and `String` are the same claim about shape. */
@@ -224,8 +274,9 @@ const meanPairwise = (members: number[], sim: (a: number, b: number) => number):
  * Incompatible pairs are held at -Infinity so a group can never absorb a member
  * of an incompatible shape (their mean collapses to -Infinity).
  *
- * O(k³) in the component size k, which is tiny — components only exist along
- * edges at or above `MERGE_FLOOR`.
+ * Performance optimization: pre-compute all pairwise similarities once, then use
+ * Lance-Williams incremental update formula to compute new group-pair scores per
+ * merge in O(groups) instead of O(k²). This replaces naive O(k³) recalculation.
  */
 const averageLinkage = (
   component: number[],
@@ -233,49 +284,115 @@ const averageLinkage = (
   threshold: number,
   maxSize: number
 ): number[][] => {
-  // Local dense sim table over the component's members.
   const n = component.length;
-  const base: number[][] = Array.from({ length: n }, () => new Array(n).fill(0));
+
+  // Keep only the mutable group-pair table; a second copy of this matrix is not needed.
+  const gs = new Float64Array(n * n);
   for (let i = 0; i < n; i += 1) {
     for (let j = i + 1; j < n; j += 1) {
       const s = simOf(component[i], component[j]);
-      base[i][j] = s;
-      base[j][i] = s;
+      gs[i * n + j] = s;
+      gs[j * n + i] = s;
     }
   }
 
-  let groups: number[][] = component.map((_index, i) => [i]); // indices INTO component
-  // Mean similarity between two groups of local indices.
-  const groupSim = (a: number[], b: number[]): number => {
-    let total = 0;
-    for (const x of a) for (const y of b) total += base[x][y];
-    return total / (a.length * b.length);
-  };
+  const members: number[][] = component.map((_c, i) => [i]);
+
+  // order = list of living group IDs after merges. Sparse: [0, 1, 2, 5] after groups 3,4 merged.
+  const order: number[] = members.map((_m, i) => i);
 
   for (;;) {
     let bestI = -1;
     let bestJ = -1;
-    let best = threshold;
-    for (let i = 0; i < groups.length; i += 1) {
-      for (let j = i + 1; j < groups.length; j += 1) {
-        if (groups[i].length + groups[j].length > maxSize) continue;
-        const s = groupSim(groups[i], groups[j]);
-        if (s >= best) {
-          best = s;
-          bestI = i;
-          bestJ = j;
+    let highestScore = threshold;
+    const candidateMerges: { i: number; j: number; score: number }[] = [];
+
+    for (let i = 0; i < order.length; i += 1) {
+      const si = order[i];
+      for (let j = i + 1; j < order.length; j += 1) {
+        const sj = order[j];
+        if (members[si].length + members[sj].length > maxSize) continue;
+
+        const s = gs[si * n + sj];
+        if (s < threshold - MERGE_TIE_TOLERANCE) continue;
+
+        if (s > highestScore) {
+          highestScore = s;
+          for (let candidate = candidateMerges.length - 1; candidate >= 0; candidate -= 1) {
+            if (candidateMerges[candidate].score < highestScore - MERGE_TIE_TOLERANCE) {
+              candidateMerges.splice(candidate, 1);
+            }
+          }
+        }
+        if (s >= highestScore - MERGE_TIE_TOLERANCE) {
+          candidateMerges.push({ i, j, score: s });
         }
       }
     }
+
+    if (candidateMerges.length === 0) break;
+
+    const hasNearTie =
+      candidateMerges.length > 1 && candidateMerges.some(({ score }) => score !== highestScore);
+    const bestIsNearThreshold = highestScore - threshold <= MERGE_TIE_TOLERANCE;
+    let bestDirectScore = threshold;
+
+    for (const candidate of candidateMerges) {
+      const si = order[candidate.i];
+      const sj = order[candidate.j];
+      const score =
+        hasNearTie || bestIsNearThreshold
+          ? (() => {
+              let total = 0;
+              for (const left of members[si]) {
+                for (const right of members[sj]) {
+                  total += simOf(component[left], component[right]);
+                }
+              }
+              return total / (members[si].length * members[sj].length);
+            })()
+          : candidate.score;
+
+      // Candidates are visited in the original group order; >= preserves the
+      // baseline's deterministic last-pair-wins rule for exact score ties.
+      if (score >= bestDirectScore) {
+        bestDirectScore = score;
+        bestI = candidate.i;
+        bestJ = candidate.j;
+      }
+    }
+
     if (bestI === -1) break;
-    groups[bestI] = groups[bestI].concat(groups[bestJ]);
-    groups = groups.filter((_group, index) => index !== bestJ);
+
+    const si = order[bestI];
+    const sj = order[bestJ];
+    const oldSizeA = members[si].length;
+    const oldSizeB = members[sj].length;
+
+    members[si] = members[si].concat(members[sj]);
+    order.splice(bestJ, 1);
+
+    // Lance-Williams update: recompute group-pair similarities with weighted average.
+    // Formula: newScore = (oldSizeA * scoreA + oldSizeB * scoreB) / (oldSizeA + oldSizeB).
+    // This avoids O(|si| × |sj|) recalculation for each merge.
+    for (let p = 0; p < order.length; p += 1) {
+      const sc = order[p];
+      if (sc === si) continue;
+
+      const scoreA = gs[si * n + sc];
+      const scoreB = gs[sj * n + sc];
+      const newScore = (oldSizeA * scoreA + oldSizeB * scoreB) / members[si].length;
+
+      gs[si * n + sc] = newScore;
+      gs[sc * n + si] = newScore;
+    }
   }
 
-  // Map local indices back to the caller's indices; keep only real clusters.
-  return groups
-    .filter((group) => group.length >= 2)
-    .map((group) => group.map((local) => component[local]));
+  // Extract final clusters: convert living group IDs back to component-global indices.
+  // Filter out singletons (clusters must have ≥2 members to be meaningful).
+  return order
+    .filter((slot) => members[slot].length >= 2)
+    .map((slot) => members[slot].map((local) => component[local]));
 };
 
 /**
@@ -296,38 +413,98 @@ export const findCandidateClusters = (
   functions: ClusterableFunction[],
   options: ClusterOptions = {}
 ): CandidateCluster[] => {
+  const startedAt = performance.now();
+
   const {
     threshold = SIMILARITY_THRESHOLD,
     mergeFloor = MERGE_FLOOR,
     maxClusterSize = MAX_CLUSTER_SIZE,
     maxClusters = MAX_CANDIDATE_CLUSTERS,
-    crossLanguage
+    crossLanguage,
+    onStats,
   } = options;
 
   const usable = functions.filter((fn) => fn.embedding.length > 0);
-  if (usable.length < 2) return [];
+  if (usable.length < 2) {
+    onStats?.({
+      components: 0,
+      largestComponent: 0,
+      pairsComputed: 0,
+      ms: performance.now() - startedAt,
+    });
+    return [];
+  }
 
+  const prepared = usable.map(prepareFunction);
   const vectors = usable.map((fn) => normalise(fn.embedding));
 
-  // Compatibility-and-length-aware similarity. Incompatible or unlike-length
-  // pairs are -Infinity so they can never merge.
-  const simOf = (a: number, b: number): number => {
-    if (a === b) return 1;
-    if (!isCompatible(usable[a], usable[b], { crossLanguage })) return -Infinity;
-    if (vectors[a].length !== vectors[b].length) return -Infinity;
-    return dot(vectors[a], vectors[b]);
-  };
-
-  // Bucket first: comparing across (arity, purity) buckets is provably wasted.
+  // Skip cross-bucket comparisons: different arity or purity cannot be same behaviour.
   const buckets = new Map<string, number[]>();
   usable.forEach((fn, index) => {
-    const key = `${arityBucket(fn.arity)}:${fn.isPure}`;
+    const key = `${prepared[index].arityBucket}:${fn.isPure}`;
     const bucket = buckets.get(key);
     if (bucket) bucket.push(index);
     else buckets.set(key, [index]);
   });
 
-  // Union-find over above-floor compatible edges → candidate components.
+  // Store each within-bucket pair in a packed triangle instead of a Map entry.
+  // This keeps the cache to 8 bytes plus one bitmap bit per pair (about 35 MiB
+  // for a 3,000-function bucket, rather than hundreds of MiB of Map overhead).
+  const pairCachePosition: Array<{ bucketId: number; offset: number; localIndex: number }> =
+    new Array(usable.length);
+  let pairCacheSize = 0;
+  let bucketId = 0;
+  for (const indices of buckets.values()) {
+    const offset = pairCacheSize;
+    pairCacheSize += (indices.length * (indices.length - 1)) / 2;
+    indices.forEach((index, localIndex) => {
+      pairCachePosition[index] = { bucketId, offset, localIndex };
+    });
+    bucketId += 1;
+  }
+
+  const pairCache = new Float64Array(pairCacheSize);
+  const pairCachePresence = new Uint8Array(Math.ceil(pairCacheSize / 8));
+  let pairsComputed = 0;
+
+  const pairCacheKey = (a: number, b: number): number => {
+    const positionA = pairCachePosition[a];
+    const positionB = pairCachePosition[b];
+    if (positionA.bucketId !== positionB.bucketId) return -1;
+
+    const low = Math.min(positionA.localIndex, positionB.localIndex);
+    const high = Math.max(positionA.localIndex, positionB.localIndex);
+    return positionA.offset + (high * (high - 1)) / 2 + low;
+  };
+
+  const simOf = (a: number, b: number): number => {
+    if (a === b) return 1;
+
+    const key = pairCacheKey(a, b);
+    if (key === -1) return -Infinity;
+
+    const presenceByte = key >> 3;
+    const presenceBit = 1 << (key & 7);
+    if ((pairCachePresence[presenceByte] & presenceBit) !== 0) return pairCache[key];
+
+    // Compatibility-and-length-aware similarity: incompatible or mismatched pairs return -Infinity
+    // so they never merge
+    let score = -Infinity;
+    if (
+      isPreparedCompatible(prepared[a], prepared[b], crossLanguage) &&
+      vectors[a].length === vectors[b].length
+    ) {
+      score = dot(vectors[a], vectors[b]);
+      pairsComputed += 1;
+    }
+
+    pairCache[key] = score;
+    pairCachePresence[presenceByte] |= presenceBit;
+    return score;
+  };
+
+  // Build connected components using Union-Find at MERGE_FLOOR threshold.
+  // Single-linkage: one edge ≥ 0.70 joins two functions into the same component.
   const parent = usable.map((_fn, index) => index);
   const find = (x: number): number => {
     let root = x;
@@ -380,6 +557,16 @@ export const findCandidateClusters = (
   // cohesion sort spends the budget on exact copies (which token tools already
   // find) and starves the cross-module Type-4 clones that are the whole point.
   clusters.sort((a, b) => candidatePriority(b) - candidatePriority(a) || b.cohesion - a.cohesion);
+
+  const componentList = [...components.values()];
+  const stats: ClusteringStats = {
+    components: componentList.length,
+    largestComponent: componentList.reduce((largest, comp) => Math.max(largest, comp.length), 0),
+    pairsComputed,
+    ms: performance.now() - startedAt,
+  };
+  onStats?.(stats);
+
   return clusters.slice(0, maxClusters);
 };
 

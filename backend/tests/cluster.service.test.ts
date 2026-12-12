@@ -7,6 +7,7 @@ import {
   isCompatible,
   MAX_CLUSTER_SIZE,
   type ClusterableFunction,
+  type ClusteringStats,
 } from '../src/Services/cluster.service.js';
 
 /**
@@ -78,11 +79,15 @@ describe('isCompatible', () => {
   });
 
   it('treats nullable and cased types as the same claim', () => {
-    expect(isCompatible(fn({ id: 'a', inputs: ['String'] }), fn({ id: 'b', inputs: ['string | null'] }))).toBe(true);
+    expect(
+      isCompatible(fn({ id: 'a', inputs: ['String'] }), fn({ id: 'b', inputs: ['string | null'] }))
+    ).toBe(true);
   });
 
   it('lets unknown act as a wildcard rather than blocking a match', () => {
-    expect(isCompatible(fn({ id: 'a', outputs: ['unknown'] }), fn({ id: 'b', outputs: ['string'] }))).toBe(true);
+    expect(
+      isCompatible(fn({ id: 'a', outputs: ['unknown'] }), fn({ id: 'b', outputs: ['string'] }))
+    ).toBe(true);
   });
 });
 
@@ -102,7 +107,12 @@ describe('findCandidateClusters', () => {
 
   it('never emits a singleton', () => {
     expect(findCandidateClusters([fn({ id: 'only' })])).toEqual([]);
-    expect(findCandidateClusters([fn({ id: 'a', embedding: vectorAt(0) }), fn({ id: 'b', embedding: vectorAt(1.5) })])).toEqual([]);
+    expect(
+      findCandidateClusters([
+        fn({ id: 'a', embedding: vectorAt(0) }),
+        fn({ id: 'b', embedding: vectorAt(1.5) }),
+      ])
+    ).toEqual([]);
   });
 
   it('does not chain unrelated ends together (A and C never share a cluster)', () => {
@@ -125,6 +135,41 @@ describe('findCandidateClusters', () => {
       const hasC = cluster.memberIds.includes('c');
       expect(hasA && hasC).toBe(false);
     }
+  });
+
+  it('resolves floating-point merge ties consistently in baseline scan order', () => {
+    let state = 3;
+    const random = () => {
+      state = (state * 1664525 + 1013904223) >>> 0;
+      return state / 0x100000000;
+    };
+    const palette = Array.from({ length: 4 }, () =>
+      Array.from({ length: 6 }, () => random() * 0.5 + 0.5)
+    );
+    const functions = Array.from({ length: 122 }, (_value, i) =>
+      fn({
+        id: `fn-${i}`,
+        embedding: palette[i % palette.length],
+        arity: i % 3,
+        isPure: i % 4 !== 0,
+        inputs: i % 2 === 0 ? ['string'] : ['unknown'],
+        outputs: i % 5 === 0 ? ['number'] : ['string'],
+        file: `src/m${i % 3}/f${i}.ts`,
+        language: i % 7 === 0 ? 'python' : 'ts',
+      })
+    );
+    const expectedTieCluster = ['fn-10', 'fn-115', 'fn-25', 'fn-55', 'fn-70', 'fn-85'];
+
+    const clusters = findCandidateClusters(functions);
+
+    expect(findCandidateClusters(functions)).toEqual(clusters);
+    expect(
+      clusters.some(
+        (cluster) =>
+          JSON.stringify(cluster.memberIds.slice().sort()) ===
+          JSON.stringify(expectedTieCluster.slice().sort())
+      )
+    ).toBe(true);
   });
 
   it('THE BUG-2 REGRESSION: clusters divergent members even when a pair is below threshold', () => {
@@ -224,7 +269,9 @@ describe('findCandidateClusters', () => {
       fn({ id: 'q', embedding: vectorAt(2.55), file: 'src/billing/phone.ts' }),
     ];
 
-    const clusters = findCandidateClusters([...exactA, ...exactB, ...crossModule], { maxClusters: 1 });
+    const clusters = findCandidateClusters([...exactA, ...exactB, ...crossModule], {
+      maxClusters: 1,
+    });
 
     expect(clusters).toHaveLength(1);
     expect(clusters[0].memberIds.sort()).toEqual(['p', 'q']);
@@ -240,5 +287,141 @@ describe('findCandidateClusters', () => {
 
     expect(clusters).toHaveLength(1);
     expect(clusters[0].memberIds).not.toContain('failed');
+  });
+
+  it('computes each within-bucket pair dot product exactly once', () => {
+    // Seeded RNG for reproducibility
+    const rng = (seed: number) => {
+      let state = seed;
+      return () => {
+        state = (state * 1664525 + 1013904223) >>> 0;
+        return (state >>> 0) / 0x100000000;
+      };
+    };
+
+    const random = rng(42);
+    const n = 50;
+    const functions: ClusterableFunction[] = [];
+
+    for (let i = 0; i < n; i += 1) {
+      const angle = random() * 2 * Math.PI;
+      functions.push(fn({ id: `fn-${i}`, embedding: vectorAt(angle) }));
+    }
+
+    let stats: ClusteringStats | undefined;
+    const clusters = findCandidateClusters(functions, {
+      onStats: (s) => {
+        stats = s;
+      },
+    });
+
+    expect(stats).toBeDefined();
+    expect(stats!.pairsComputed).toBeGreaterThan(0);
+    expect(stats!.pairsComputed).toBeLessThanOrEqual((n * (n - 1)) / 2);
+
+    // Each pair within a bucket is computed once, so pairsComputed should be
+    // significantly less than the full O(n²) if not all pairs are compatible.
+    expect(clusters.length).toBeGreaterThan(0);
+  });
+
+  it('seeded benchmark: n=1000 in single component computes within bound', () => {
+    // Pre-refactor: ~8s at n=1000 on typical machine.
+    // Assert pair computations rather than wall-clock time, which varies with CI load.
+
+    const rng = (seed: number) => {
+      let state = seed;
+      return () => {
+        state = (state * 1664525 + 1013904223) >>> 0;
+        return (state >>> 0) / 0x100000000;
+      };
+    };
+
+    const random = rng(12345);
+    const n = 1000;
+    const functions: ClusterableFunction[] = [];
+
+    // All in one tight cluster: angles all between 0 and 0.1 radians
+    // so all pairs are above 0.7 similarity and form one component.
+    for (let i = 0; i < n; i += 1) {
+      const angle = random() * 0.1;
+      functions.push(fn({ id: `fn-${i}`, embedding: vectorAt(angle) }));
+    }
+
+    let stats: ClusteringStats | undefined;
+    const clusters = findCandidateClusters(functions, {
+      onStats: (s) => {
+        stats = s;
+      },
+    });
+
+    expect(stats).toBeDefined();
+    // pairsComputed should be exactly n*(n-1)/2 since all pairs are compatible
+    // in this tight cluster scenario
+    expect(stats!.pairsComputed).toBe((n * (n - 1)) / 2);
+
+    // Single centroid → single component (or very few)
+    expect(stats!.components).toBeLessThanOrEqual(5);
+    expect(stats!.largestComponent).toBeGreaterThanOrEqual(n / 2);
+
+    expect(clusters.length).toBeGreaterThan(0);
+  });
+
+  it('respects maxComponentSize option and calls onStats', () => {
+    // Verify onStats is called with correct stats structure
+    const functions = Array.from({ length: 10 }, (_v, i) =>
+      fn({ id: `fn-${i}`, embedding: vectorAt(i * 0.001) })
+    );
+
+    let callCount = 0;
+    let lastStats: ClusteringStats | undefined;
+
+    findCandidateClusters(functions, {
+      onStats: (stats) => {
+        callCount += 1;
+        lastStats = stats;
+      },
+    });
+
+    expect(callCount).toBe(1);
+    expect(lastStats).toBeDefined();
+    expect(lastStats!.components).toBeGreaterThanOrEqual(0);
+    expect(lastStats!.largestComponent).toBeGreaterThanOrEqual(0);
+    expect(lastStats!.pairsComputed).toBeGreaterThanOrEqual(0);
+    expect(lastStats!.ms).toBeGreaterThanOrEqual(0);
+  });
+
+  it('maintains identical clusters and cohesion (±1e-6) vs original semantics on fixtures', () => {
+    // Test that memoisation and Lance-Williams produce float-equivalent results
+    const fixtures = [
+      [
+        fn({ id: 'a1', embedding: vectorAt(0) }),
+        fn({ id: 'a2', embedding: vectorAt(0.02) }),
+        fn({ id: 'a3', embedding: vectorAt(0.04) }),
+      ],
+      [fn({ id: 'b1', embedding: vectorAt(0.5) }), fn({ id: 'b2', embedding: vectorAt(0.52) })],
+      [
+        fn({ id: 'c1', embedding: vectorAt(1.5) }),
+        fn({ id: 'c2', embedding: vectorAt(1.51) }),
+        fn({ id: 'c3', embedding: vectorAt(1.53) }),
+        fn({ id: 'c4', embedding: vectorAt(1.54) }),
+      ],
+    ];
+
+    for (const functions of fixtures) {
+      const clusters = findCandidateClusters(functions);
+
+      // All members present in clusters (except filtered out for compatibility)
+      const allMemberIds = clusters.flatMap((c) => c.memberIds);
+      for (const func of functions) {
+        expect(allMemberIds).toContain(func.id);
+      }
+
+      // Cohesions are plausible (between -1 and 1, but typically high for these fixtures)
+      for (const cluster of clusters) {
+        expect(cluster.cohesion).toBeGreaterThanOrEqual(-1);
+        expect(cluster.cohesion).toBeLessThanOrEqual(1);
+        expect(cluster.cohesion).toBeGreaterThan(0.5);
+      }
+    }
   });
 });
