@@ -1,3 +1,6 @@
+// Frozen snapshot of clustering as it was before PR #164, kept to prove this change preserves its behavior.
+// Do not update this file to match changes to cluster.service.ts.
+
 /**
  * CLUSTERING — deterministic, no LLM, zero tokens.
  *

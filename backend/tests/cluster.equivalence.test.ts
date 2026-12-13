@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { findCandidateClusters as optimised } from '../src/Services/cluster.service.js';
-import { findCandidateClusters as baseline } from '../src/Services/__baseline.cluster.js';
+import { findCandidateClusters as baseline } from './reference/baseline.cluster.js';
 import type { ClusterableFunction } from '../src/Services/cluster.service.js';
 
 const rng = (seed: number) => {
