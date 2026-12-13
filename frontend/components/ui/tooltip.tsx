@@ -1,6 +1,6 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 
 /**
@@ -20,10 +20,16 @@ export function Tooltip({
   side?: 'top' | 'bottom';
   align?: 'center' | 'start' | 'end';
 }) {
+  const tooltipId = useId().replace(/:/g, '');
   return (
-    <span className={cn('group/tip relative inline-flex', className)} tabIndex={0}>
+    <span
+      className={cn('group/tip relative inline-flex', className)}
+      tabIndex={0}
+      aria-describedby={tooltipId}
+    >
       {children}
       <span
+        id={tooltipId}
         role="tooltip"
         className={cn(
           'pointer-events-none absolute z-50 w-max max-w-[280px] rounded-md border border-line-strong',
