@@ -123,6 +123,9 @@ export type CheckSuppressionsResult = SuppressionResolutionResult & {
 const plural = (count: number, singular: string, pluralForm: string = `${singular}s`): string =>
   `${count} ${count === 1 ? singular : pluralForm}`;
 
+const isMissingFile = (err: unknown): boolean =>
+  err instanceof Error && 'code' in err && (err as NodeJS.ErrnoException).code === 'ENOENT';
+
 /**
  * Parses target strings like "src/utils/date.ts:formatDate" or "src/utils/date.ts:25"
  */
@@ -248,8 +251,14 @@ export const addSuppression = async (
   let existingContent = '';
   try {
     existingContent = await fs.readFile(dittoIgnorePath, 'utf-8');
-  } catch {
-    // File does not exist yet
+  } catch (err) {
+    if (!isMissingFile(err)) {
+      throw new Error(
+        `Could not read ${dittoIgnorePath}, so no rule was added. ` +
+          `Refusing to overwrite a file that could not be read.`,
+        { cause: err }
+      );
+    }
   }
 
   let updatedContent = '';
@@ -290,8 +299,12 @@ export const extractRepoUniverse = async (
   try {
     const content = await fs.readFile(dittoIgnorePath, 'utf-8');
     filePatterns = parseDittoFile(content).filePatterns;
-  } catch {
-    // No .dittoignore yet
+  } catch (err) {
+    if (!isMissingFile(err)) {
+      throw new Error(`Could not read ${dittoIgnorePath}, so suppressions were not applied.`, {
+        cause: err,
+      });
+    }
   }
 
   const ignoreMatcher = createIgnoreMatcher(filePatterns);
