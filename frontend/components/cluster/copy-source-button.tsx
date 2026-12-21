@@ -1,21 +1,12 @@
 'use client';
 
-import { useState } from 'react';
 import { Check, Copy } from 'lucide-react';
+import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 
 export function CopySourceButton({ source }: { source: string }) {
-  const [copied, setCopied] = useState(false);
+  const { copied, copy } = useCopyToClipboard();
 
-  const handleCopySource = async () => {
-    try {
-      await navigator.clipboard.writeText(source);
-
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Clipboard unavailable or permission denied.
-    }
-  };
+  const handleCopySource = () => copy(source);
 
   return (
     <button
