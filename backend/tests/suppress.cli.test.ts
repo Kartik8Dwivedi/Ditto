@@ -7,6 +7,7 @@ import {
   parseFunctionTarget,
   addSuppression,
   checkSuppressions,
+  extractRepoUniverse,
 } from '../src/Scripts/suppress.js';
 
 describe('Suppression CLI Helper (add & check)', () => {
@@ -362,6 +363,41 @@ describe('Suppression CLI Helper (add & check)', () => {
       const check = await checkSuppressions({ targetDir: tmpDir });
       expect(check.hasDittoIgnore).toBe(false);
       expect(check.activeRules).toHaveLength(0);
+    });
+  });
+
+  describe('unreadable .dittoignore', () => {
+    it('extractRepoUniverse fails loud instead of treating it as missing', async () => {
+      await fs.mkdir(path.join(tmpDir, '.dittoignore'));
+      await expect(extractRepoUniverse(tmpDir)).rejects.toThrow(/suppressions were not applied/);
+    });
+
+    it('checkSuppressions fails loud instead of reporting it as missing', async () => {
+      await fs.mkdir(path.join(tmpDir, '.dittoignore'));
+      await expect(checkSuppressions({ targetDir: tmpDir })).rejects.toThrow(
+        /suppressions were not applied/
+      );
+    });
+
+    it('addSuppression refuses to overwrite a file it could not read', async () => {
+      await fs.writeFile(
+        path.join(tmpDir, 'fileA.ts'),
+        `export function truncateA(text: string, len: number) {
+          if (text.length <= len) return text;
+          return text.slice(0, len);
+        }`
+      );
+      await fs.writeFile(
+        path.join(tmpDir, 'fileB.ts'),
+        `export function truncateB(text: string, len: number) {
+          if (text.length <= len) return text;
+          return text.slice(0, len);
+        }`
+      );
+      await fs.mkdir(path.join(tmpDir, '.dittoignore'));
+      await expect(
+        addSuppression('fileA.ts:truncateA', 'fileB.ts:truncateB', { targetDir: tmpDir })
+      ).rejects.toThrow(/suppressions were not applied/);
     });
   });
 });
