@@ -5,6 +5,7 @@ import { Clipboard, Download } from 'lucide-react';
 import type { RepoDetail } from '@/types/ditto';
 import { buildRepoReport, reportFilename } from '@/lib/repo-report';
 import { isUsingMockData } from '@/services/ditto.api';
+import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard';
 
 /** Hands the browser a file straight from memory — no backend involved. */
 function downloadText(filename: string, text: string, type: string) {
@@ -21,7 +22,7 @@ function downloadText(filename: string, text: string, type: string) {
 
 export function ExportReportButton({ report }: { report: RepoDetail }) {
   const [exported, setExported] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const { copied, copy } = useCopyToClipboard();
 
   const handleExport = () => {
     const markdown = buildRepoReport(report, {
@@ -35,18 +36,12 @@ export function ExportReportButton({ report }: { report: RepoDetail }) {
     setTimeout(() => setExported(false), 2000);
   };
 
-  const handleCopy = async () => {
-    try {
-      const markdown = buildRepoReport(report, {
-        generatedAt: new Date(),
-        fromFixtures: isUsingMockData,
-      });
-      await navigator.clipboard.writeText(markdown);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Clipboard unavailable or permission denied.
-    }
+  const handleCopy = () => {
+    const markdown = buildRepoReport(report, {
+      generatedAt: new Date(),
+      fromFixtures: isUsingMockData,
+    });
+    void copy(markdown);
   };
 
   return (
