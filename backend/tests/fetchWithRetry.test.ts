@@ -60,11 +60,14 @@ describe('fetchWithRetry status handling', () => {
     const ok = makeResponse(200);
     fetchMock.mockResolvedValueOnce(makeResponse(503)).mockResolvedValueOnce(ok);
 
-    const pending = fetchWithRetry(URL);
+    const init = { headers: { accept: 'application/vnd.github+json' } };
+    const pending = fetchWithRetry(URL, init);
     await vi.advanceTimersByTimeAsync(250);
 
     await expect(pending).resolves.toBe(ok);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    // init is forwarded on the retry, not just the first attempt.
+    expect(fetchMock.mock.calls[1]?.[1]).toBe(init);
   });
 });
 
@@ -185,12 +188,13 @@ describe('fetchWithRetry total delay budget', () => {
 describe('fetchWithRetry aborts and network errors', () => {
   it('propagates an abort from an already-aborted signal without retrying', async () => {
     const controller = new AbortController();
-    controller.abort();
-    fetchMock.mockRejectedValue(controller.signal.reason);
+    // A non-AbortError reason, so only the signal.aborted guard can stop the
+    // retry; this pins that guard rather than the isAbortError check.
+    const reason = new Error('cancelled by caller');
+    controller.abort(reason);
+    fetchMock.mockRejectedValue(reason);
 
-    await expect(fetchWithRetry(URL, { signal: controller.signal })).rejects.toBe(
-      controller.signal.reason
-    );
+    await expect(fetchWithRetry(URL, { signal: controller.signal })).rejects.toBe(reason);
     expect(fetchMock).toHaveBeenCalledOnce();
   });
 
