@@ -379,7 +379,12 @@ export const checkSuppressions = async (
   let content = '';
   try {
     content = await fs.readFile(dittoIgnorePath, 'utf-8');
-  } catch {
+  } catch (err) {
+    if (!isMissingFile(err)) {
+      throw new Error(`Could not read ${dittoIgnorePath}, so suppressions were not applied.`, {
+        cause: err,
+      });
+    }
     return {
       hasDittoIgnore: false,
       totalRules: 0,

@@ -372,6 +372,13 @@ describe('Suppression CLI Helper (add & check)', () => {
       await expect(extractRepoUniverse(tmpDir)).rejects.toThrow(/suppressions were not applied/);
     });
 
+    it('checkSuppressions fails loud instead of reporting it as missing', async () => {
+      await fs.mkdir(path.join(tmpDir, '.dittoignore'));
+      await expect(checkSuppressions({ targetDir: tmpDir })).rejects.toThrow(
+        /suppressions were not applied/
+      );
+    });
+
     it('addSuppression refuses to overwrite a file it could not read', async () => {
       await fs.writeFile(
         path.join(tmpDir, 'fileA.ts'),
