@@ -390,7 +390,7 @@ describe('Suppression CLI Helper (add & check)', () => {
       await fs.mkdir(path.join(tmpDir, '.dittoignore'));
       await expect(
         addSuppression('fileA.ts:truncateA', 'fileB.ts:truncateB', { targetDir: tmpDir })
-      ).rejects.toThrow(/suppressions were not applied|Refusing to overwrite/);
+      ).rejects.toThrow(/suppressions were not applied/);
     });
   });
 });
