@@ -54,6 +54,10 @@ it to the API, waits for the result, and posts a comment when it finds reinvente
 🟡 **suspected** means the functions look equivalent but at least one is impure, so it was
 not executed — Ditto never claims proof it doesn't have.
 
+⚠️ **could not be checked** means Ditto failed to analyse some of the changed functions, so
+the result is incomplete. The report says how many instead of showing ✅. This alone does not
+fail the check or post a first comment.
+
 ## How it works
 
 The action is a thin client. The Ditto API does the work: fetch the PR diff → extract only

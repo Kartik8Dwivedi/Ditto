@@ -356,6 +356,7 @@ export type PrFunctionRef = {
  *                   impure (or the sandbox could not materialise a comparison),
  *                   so `divergence` is null. A model opinion, never proven.
  *   - 'none'      — novel: no confirmed reinvention, `match`/`divergence` null.
+ *                   With `unevaluated: true` it is not even that: nothing was checked.
  */
 export type PrFinding = {
   newFunction: PrFunctionRef;
@@ -384,6 +385,15 @@ export type PrFinding = {
    * shortest unambiguous prefix.
    */
   suppressionKey?: string;
+  /**
+   * True when a tooling failure kept this function from being checked at all.
+   *
+   * CONTRACT RULE: `verdict` stays 'novel' only so existing readers keep working.
+   * An unevaluated finding is NOT evidence that nothing was reinvented and must
+   * never be presented as a clean result.
+   */
+  unevaluated?: boolean;
+  unevaluatedReason?: string;
 };
 
 /** A finished per-PR analysis — self-contained, keyed for dedup by headSha. */
@@ -399,6 +409,8 @@ export type PrAnalysis = {
   changedFunctions: number;
   /** True when GitHub changed-file pagination hit the safety cap. */
   filesTruncated: boolean;
+  /** How many of `changedFunctions` a tooling failure kept from being checked. */
+  unevaluatedFunctions: number;
   /** One per changed function (novel ones included). */
   findings: PrFinding[];
   createdAt: string;
