@@ -8,6 +8,25 @@ export default defineConfig({
     alias: { '@': path.dirname(fileURLToPath(import.meta.url)) },
   },
   test: {
-    include: ['tests/**/*.test.ts'],
+    // Keep the pure-logic tests in node; only component tests pay for jsdom.
+    projects: [
+      {
+        extends: true,
+        test: {
+          name: 'unit',
+          include: ['tests/**/*.test.ts'],
+          environment: 'node',
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'components',
+          include: ['tests/**/*.test.tsx'],
+          environment: 'jsdom',
+          setupFiles: ['./tests/setup.ts'],
+        },
+      },
+    ],
   },
 });
