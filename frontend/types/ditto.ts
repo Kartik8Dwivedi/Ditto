@@ -263,6 +263,12 @@ export type PrFinding = {
    * `'none'`      — nothing to prove (e.g. a novel function with no match).
    */
   proof: 'executed' | 'suspected' | 'none';
+  /**
+   * True when a tooling failure kept this function from being checked at all.
+   * `verdict` is then 'novel' only as a placeholder, never a clean result.
+   */
+  unevaluated?: boolean;
+  unevaluatedReason?: string;
 };
 
 export type PrAnalysis = {
@@ -275,6 +281,8 @@ export type PrAnalysis = {
   prUrl: string;
   changedFunctions: number;
   filesTruncated: boolean;
+  /** How many of `changedFunctions` a tooling failure kept from being checked. */
+  unevaluatedFunctions: number;
   /** One per changed function that matched (novel ones optional). */
   findings: PrFinding[];
   createdAt: string;

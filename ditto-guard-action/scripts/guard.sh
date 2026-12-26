@@ -113,6 +113,8 @@ dupe_count="$(jq '[.[] | select((.verdict=="duplicate" or .verdict=="near-duplic
 total_dupe_count="$(jq '[.[] | select(.verdict=="duplicate" or .verdict=="near-duplicate")] | length' <<<"$findings")"
 # Deliberate: proven_count includes suppressed findings because suppression mutes duplicate claims, never proven divergences.
 proven_count="$(jq '[.[] | select(.proof=="executed")] | length' <<<"$findings")"
+# Functions the server could not check. Their verdict is "novel" only as a placeholder, so they must not read as a pass.
+unevaluated_count="$(jq '[.[] | select(.unevaluated == true)] | length' <<<"$findings")"
 
 # --- build the report ---
 report="$(mktemp)"
@@ -120,7 +122,9 @@ report="$(mktemp)"
   echo "$MARKER"
   echo "## 🔁 Ditto Guard"
   echo ""
-  if [[ "$total_dupe_count" -eq 0 ]]; then
+  if [[ "$total_dupe_count" -eq 0 && "$unevaluated_count" -gt 0 ]]; then
+    echo "⚠️ No reinvented logic found, but **${unevaluated_count}** of ${changed} changed function(s) could not be checked, so this is not a clean result."
+  elif [[ "$total_dupe_count" -eq 0 ]]; then
     echo "✅ No reinvented logic found in this PR's changed functions."
   else
     if [[ "$dupe_count" -gt 0 ]]; then
@@ -150,10 +154,17 @@ report="$(mktemp)"
     ' <<<"$findings"
   fi
   echo ""
-  echo "_Analysed ${changed} changed function(s). Proven = both functions ran in a sandbox and disagreed._"
+  if [[ "$unevaluated_count" -gt 0 ]]; then
+    analysed="$((changed - unevaluated_count)) of ${changed}"
+  else
+    analysed="$changed"
+  fi
+  echo "_Analysed ${analysed} changed function(s). Proven = both functions ran in a sandbox and disagreed._"
 } > "$report"
 
 # --- surface it: job summary always, PR comment maintained sticky in place ---
+# Deliberate: unevaluated functions show up in the summary and in an existing comment, but they
+# neither start a first comment nor change the exit status. They are a tooling failure, not a finding.
 cat "$report" >> "${GITHUB_STEP_SUMMARY:-/dev/null}" || true
 if [[ "$COMMENT" == "true" ]]; then
   comment_id=""
