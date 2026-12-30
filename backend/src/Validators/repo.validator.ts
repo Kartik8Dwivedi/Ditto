@@ -7,3 +7,13 @@ export const repoIdSchema = {
 };
 
 export type RepoIdParams = z.infer<typeof repoIdSchema.params>;
+
+/** Owner/name route params for the owner/name-addressable badge endpoint. */
+export const repoBadgeSchema = {
+  params: z.object({
+    owner: z.string().trim().min(1),
+    name: z.string().trim().min(1),
+  }),
+};
+
+export type RepoBadgeParams = z.infer<typeof repoBadgeSchema.params>;

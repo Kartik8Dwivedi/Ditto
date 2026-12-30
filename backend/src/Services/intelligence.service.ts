@@ -9,6 +9,8 @@ import type {
 } from '../Models/index.js';
 import type { HydratedDocument } from 'mongoose';
 
+import { NotFoundError } from '../Utils/errors/AppError.js';
+
 /**
  * The read side — everything the Intelligence Map and cluster detail view need.
  *
@@ -22,6 +24,22 @@ interface IntelligenceServiceDeps {
   functionRepository?: FunctionRepository;
   clusterRepository?: ClusterRepository;
 }
+
+export type HealthBadgeColor = 'green' | 'yellow' | 'red';
+
+export interface RepoHealthBadge {
+  schemaVersion: 1;
+  label: 'ditto health';
+  message: string;
+  color: HealthBadgeColor;
+}
+
+/** Shields.io colour buckets for the 0-100 health score. */
+export const healthBadgeColor = (score: number): HealthBadgeColor => {
+  if (score >= 80) return 'green';
+  if (score >= 50) return 'yellow';
+  return 'red';
+};
 
 const toRepoSummary = (repo: HydratedDocument<IRepoLike>): RepoSummary => ({
   id: repo._id.toString(),
@@ -87,6 +105,26 @@ class IntelligenceService {
   async listRepos(): Promise<RepoSummary[]> {
     const repos = await this.repoRepository.findAllSnapshots();
     return repos.map(toRepoSummary);
+  }
+
+  /**
+   * Shields.io endpoint badge for the repo's latest snapshot.
+   *
+   * Reads the denormalised health score straight off the snapshot document,
+   * so a README can embed a live badge with no API key and no model cost.
+   */
+  async getHealthBadge(owner: string, name: string): Promise<RepoHealthBadge> {
+    const repo = await this.repoRepository.findLatest(owner, name);
+    if (!repo) {
+      throw new NotFoundError(`No indexed snapshot found for ${owner}/${name}`);
+    }
+    const score = repo.stats.healthScore;
+    return {
+      schemaVersion: 1,
+      label: 'ditto health',
+      message: `${score}/100`,
+      color: healthBadgeColor(score),
+    };
   }
 
   /**
