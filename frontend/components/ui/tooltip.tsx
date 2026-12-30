@@ -23,12 +23,13 @@ export function Tooltip({
 }) {
   const tooltipId = useId().replace(/:/g, '');
   const [dismissed, setDismissed] = useState(false);
-  const wrapperRef = useRef<HTMLSpanElement>(null);
+  const hoveredRef = useRef(false);
+  const focusedRef = useRef(false);
 
   // Escape also dismisses a hover-only tooltip, where focus is elsewhere.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && wrapperRef.current?.matches(':hover')) {
+      if (event.key === 'Escape' && hoveredRef.current) {
         setDismissed(true);
       }
     };
@@ -37,15 +38,28 @@ export function Tooltip({
   }, []);
   return (
     <span
-      ref={wrapperRef}
       className={cn('group/tip relative inline-flex', className)}
       tabIndex={0}
       aria-describedby={tooltipId}
       onKeyDown={(event) => {
         if (event.key === 'Escape') setDismissed(true);
       }}
-      onBlur={() => setDismissed(false)}
-      onMouseLeave={() => setDismissed(false)}
+      onFocus={() => {
+        focusedRef.current = true;
+      }}
+      onBlur={() => {
+        focusedRef.current = false;
+        // Only reset once hover has ended too, or it would reappear
+        // under the pointer while still dismissed.
+        if (!hoveredRef.current) setDismissed(false);
+      }}
+      onMouseEnter={() => {
+        hoveredRef.current = true;
+      }}
+      onMouseLeave={() => {
+        hoveredRef.current = false;
+        if (!focusedRef.current) setDismissed(false);
+      }}
     >
       {children}
       <span

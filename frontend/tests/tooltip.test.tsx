@@ -50,4 +50,66 @@ describe('Tooltip', () => {
     trigger.focus();
     expect(tooltip.className).toContain('group-focus/tip:opacity-100');
   });
+
+  it('stays dismissed on blur while still hovered, resets when hover ends', () => {
+    render(
+      <Tooltip label="Helpful detail">
+        <span>Trigger</span>
+      </Tooltip>,
+    );
+    const tooltip = screen.getByRole('tooltip');
+    const trigger = tooltip.parentElement;
+    if (!trigger) throw new Error('tooltip has no trigger wrapper');
+
+    fireEvent.mouseEnter(trigger);
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: 'Escape' });
+    expect(tooltip.className).not.toContain('group-hover/tip:opacity-100');
+
+    fireEvent.blur(trigger);
+    expect(tooltip.className).not.toContain('group-hover/tip:opacity-100');
+
+    fireEvent.mouseLeave(trigger);
+    expect(tooltip.className).toContain('group-hover/tip:opacity-100');
+  });
+
+  it('stays dismissed on mouse leave while still focused, resets on blur', () => {
+    render(
+      <Tooltip label="Helpful detail">
+        <span>Trigger</span>
+      </Tooltip>,
+    );
+    const tooltip = screen.getByRole('tooltip');
+    const trigger = tooltip.parentElement;
+    if (!trigger) throw new Error('tooltip has no trigger wrapper');
+
+    trigger.focus();
+    fireEvent.mouseEnter(trigger);
+    fireEvent.keyDown(trigger, { key: 'Escape' });
+    expect(tooltip.className).not.toContain('group-focus/tip:opacity-100');
+
+    fireEvent.mouseLeave(trigger);
+    expect(tooltip.className).not.toContain('group-focus/tip:opacity-100');
+
+    fireEvent.blur(trigger);
+    expect(tooltip.className).toContain('group-focus/tip:opacity-100');
+  });
+
+  it('Escape dismisses a hover-only tooltip via the document listener', () => {
+    render(
+      <Tooltip label="Helpful detail">
+        <span>Trigger</span>
+      </Tooltip>,
+    );
+    const tooltip = screen.getByRole('tooltip');
+    const trigger = tooltip.parentElement;
+    if (!trigger) throw new Error('tooltip has no trigger wrapper');
+
+    fireEvent.mouseEnter(trigger);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(tooltip.className).not.toContain('group-hover/tip:opacity-100');
+
+    fireEvent.mouseLeave(trigger);
+    expect(tooltip.className).toContain('group-hover/tip:opacity-100');
+  });
 });
