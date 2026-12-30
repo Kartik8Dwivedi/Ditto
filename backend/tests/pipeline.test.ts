@@ -194,4 +194,116 @@ e434559c8e9a:41cf18cc268b # intentional test pair
       await rm(tempDir, { recursive: true, force: true });
     }
   });
+
+  it('recomputes cohesion over the adjudicated survivors when a candidate member is dropped', async () => {
+    const HASH_C = 'c'.repeat(64);
+    const fnC = { ...fnA, name: 'fnC', file: 'src/c.ts', bodyHash: HASH_C };
+    const repoId = '6a5a506029d58c7241f1fd90';
+    // A-B = 0.9, A-C = 0.8, B-C ≈ 0.9815, so all three form one candidate.
+    const vectorA = [1, 0];
+    const vectorB = [0.9, 0.4358898943540673];
+    const vectorC = [0.8, 0.6];
+    const makeDoc = (fn: typeof fnA, id: string, embedding: number[]) => ({
+      ...fn,
+      _id: { toString: () => id },
+      repoId,
+      embedding,
+      params: [],
+      fingerprint: { domain: 'math', inputs: [], outputs: [] },
+    });
+    const docA = makeDoc(fnA, 'id-a', vectorA);
+    const docB = makeDoc(fnB, 'id-b', vectorB);
+    const docC = makeDoc(fnC, 'id-c', vectorC);
+
+    const repoRepository = {
+      upsertSnapshot: vi
+        .fn()
+        .mockResolvedValue({ _id: { toString: () => repoId }, embedVersion: 'v2-purpose-shape' }),
+      update: vi.fn().mockResolvedValue(undefined),
+      saveStats: vi.fn().mockResolvedValue(undefined),
+    };
+    const functionRepository = {
+      findCachedDerivations: vi.fn().mockResolvedValue([]),
+      replaceForRepo: vi.fn().mockResolvedValue([docA, docB, docC]),
+    };
+    let savedClusterDocs: Partial<ICluster>[] = [];
+    const clusterRepository = {
+      replaceForRepo: vi.fn().mockImplementation((_rId: string, docs: Partial<ICluster>[]) => {
+        savedClusterDocs = docs;
+        return Promise.resolve(docs);
+      }),
+    };
+    const fingerprint = { domain: 'math', inputs: [], outputs: [] };
+    const fingerprintService = {
+      fingerprintAll: vi.fn().mockResolvedValue({
+        byHash: new Map([
+          [HASH_A, fingerprint],
+          [HASH_B, fingerprint],
+          [HASH_C, fingerprint],
+        ]),
+        apiCalls: 0,
+        reusedFromCache: 3,
+        failed: 0,
+      }),
+    };
+    const embeddingService = {
+      embedAll: vi.fn().mockResolvedValue({
+        byHash: new Map([
+          [HASH_A, vectorA],
+          [HASH_B, vectorB],
+          [HASH_C, vectorC],
+        ]),
+        embedded: 0,
+        reusedFromCache: 3,
+      }),
+    };
+    const adjudicateService = {
+      adjudicateAll: vi.fn().mockResolvedValue({
+        clusters: [
+          {
+            memberIds: ['id-a', 'id-c'],
+            canonicalId: 'id-a',
+            behaviorSummary: 'same jobs',
+            domain: 'math',
+            differences: [],
+            disagreementRisk: 'none',
+            confidence: 0.95,
+            probeInputs: [],
+          },
+        ],
+        rejected: 0,
+        failed: 0,
+      }),
+    };
+    const probeService = { probe: vi.fn().mockResolvedValue(undefined) };
+
+    const pipeline = new PipelineService({
+      repoRepository: repoRepository as never,
+      functionRepository: functionRepository as never,
+      clusterRepository: clusterRepository as never,
+      fingerprintService: fingerprintService as never,
+      embeddingService: embeddingService as never,
+      adjudicateService: adjudicateService as never,
+      probeService: probeService as never,
+    });
+
+    await pipeline.run({
+      owner: 'test-owner',
+      name: 'test-repo',
+      functions: [fnA, fnB, fnC],
+      commit: 'abc1234',
+    });
+
+    const candidateIds = (
+      adjudicateService.adjudicateAll.mock.calls[0][0][0] as Array<{
+        id: string;
+      }>
+    ).map((member) => member.id);
+    expect(new Set(candidateIds)).toEqual(new Set(['id-a', 'id-b', 'id-c']));
+    expect(savedClusterDocs).toHaveLength(1);
+    expect(savedClusterDocs[0].functionIds).toHaveLength(2);
+    // The final cluster is {A, C}: its cohesion is cos(A,C) = 0.8. The old
+    // key-lookup returned 0 because the adjudicator dropped B from the candidate.
+    expect(savedClusterDocs[0].cohesion).toBeCloseTo(0.8, 10);
+  });
 });
