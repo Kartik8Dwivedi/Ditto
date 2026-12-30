@@ -5,8 +5,10 @@ import os from 'node:os';
 
 import { parseArgs } from '../src/Scripts/pipeline.js';
 import PipelineService from '../src/Services/pipeline.service.js';
+import EmbeddingService, { EMBED_VERSION, buildEmbedText } from '../src/Services/embedding.service.js';
 import type { ExtractedFunction } from '../src/Models/contracts.js';
 import type { ICluster } from '../src/Models/cluster.model.js';
+import type { IFunction } from '../src/Models/function.model.js';
 
 describe('parseArgs', () => {
   it('rejects unknown flags with usage guidance', () => {
@@ -193,5 +195,164 @@ e434559c8e9a:41cf18cc268b # intentional test pair
     } finally {
       await rm(tempDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('PipelineService embedding cache gating', () => {
+  const HASH_A = 'e434559c8e9a1b88a0b4537b816ff972d176f1f11fd15cdb803cd26e4b8ed339';
+  const HASH_B = '41cf18cc268b48dc4227b26b4020a425ad5b7e39fa7ad3ca05b833a431bb4b8e';
+
+  const fingerprintA = {
+    intent: 'Add two numbers',
+    domain: 'math',
+    inputs: ['number', 'number'],
+    outputs: ['number'],
+    sideEffects: [],
+    behavior: [],
+    pure: true,
+  };
+  const fingerprintB = {
+    intent: 'Multiply two numbers',
+    domain: 'math',
+    inputs: ['number', 'number'],
+    outputs: ['number'],
+    sideEffects: [],
+    behavior: [],
+    pure: true,
+  };
+
+  const fnA: ExtractedFunction = {
+    name: 'fnA',
+    file: 'src/a.ts',
+    startLine: 1,
+    endLine: 5,
+    signature: 'export function fnA(): void',
+    body: 'export function fnA() {}',
+    bodyHash: HASH_A,
+    loc: 5,
+    isExported: true,
+    params: [],
+    returnTypeText: 'void',
+    imports: [],
+    callsExternal: false,
+    isPure: true,
+    language: 'ts',
+  };
+  const fnB: ExtractedFunction = {
+    ...fnA,
+    name: 'fnB',
+    file: 'src/b.ts',
+    body: 'export function fnB() {}',
+    bodyHash: HASH_B,
+  };
+
+  const unitVector = (index: number) =>
+    Array.from({ length: 1536 }, (_value, position) => (position === index ? 1 : 0));
+
+  const currentVector = unitVector(0);
+  const staleVector = unitVector(1);
+  const freshVector = unitVector(2);
+
+  const runWithRepoStamp = async (repoEmbedVersion: string | undefined) => {
+    const repoId = '6a5a506029d58c7241f1fd90';
+    const openai = { embed: vi.fn().mockResolvedValue([freshVector]) };
+    const embeddingService = new EmbeddingService({ openai: openai as never });
+
+    let savedDocs: Partial<IFunction>[] = [];
+
+    const repoRepository = {
+      upsertSnapshot: vi
+        .fn()
+        .mockResolvedValue({ _id: { toString: () => repoId }, embedVersion: repoEmbedVersion }),
+      update: vi.fn().mockResolvedValue(undefined),
+      saveStats: vi.fn().mockResolvedValue(undefined),
+    };
+
+    const functionRepository = {
+      findCachedDerivations: vi.fn().mockResolvedValue([
+        {
+          bodyHash: HASH_A,
+          fingerprint: fingerprintA,
+          embedding: currentVector,
+          embedVersion: EMBED_VERSION,
+        },
+        {
+          bodyHash: HASH_B,
+          fingerprint: fingerprintB,
+          embedding: staleVector,
+          embedVersion: 'v1-old-recipe',
+        },
+      ]),
+      replaceForRepo: vi.fn().mockImplementation(
+        (_repoId: string, docs: Partial<IFunction>[]) => {
+          savedDocs = docs;
+          return Promise.resolve(
+            docs.map((doc, index) => ({
+              ...doc,
+              _id: { toString: () => (index === 0 ? 'id-a' : 'id-b') },
+            }))
+          );
+        }
+      ),
+    };
+
+    const fingerprintService = {
+      fingerprintAll: vi.fn().mockResolvedValue({
+        byHash: new Map([
+          [HASH_A, fingerprintA],
+          [HASH_B, fingerprintB],
+        ]),
+        apiCalls: 0,
+        reusedFromCache: 2,
+        failed: 0,
+      }),
+    };
+
+    const clusterRepository = { replaceForRepo: vi.fn().mockResolvedValue([]) };
+    const adjudicateService = {
+      adjudicateAll: vi.fn().mockResolvedValue({ clusters: [], rejected: 0, failed: 0 }),
+    };
+    const probeService = { probe: vi.fn() };
+
+    const pipeline = new PipelineService({
+      repoRepository: repoRepository as never,
+      functionRepository: functionRepository as never,
+      clusterRepository: clusterRepository as never,
+      fingerprintService: fingerprintService as never,
+      embeddingService: embeddingService as never,
+      adjudicateService: adjudicateService as never,
+      probeService: probeService as never,
+    });
+
+    await pipeline.run({
+      owner: 'test-owner',
+      name: 'test-repo',
+      functions: [fnA, fnB],
+      commit: 'abc1234',
+    });
+
+    return { openai, savedDocs };
+  };
+
+  it.each([
+    ['a fresh commit with no repo stamp', undefined],
+    ['a repo already stamped with the current recipe', EMBED_VERSION],
+  ])('reuses current-recipe cache rows and recomputes stale ones on %s', async (_label, stamp) => {
+    const { openai, savedDocs } = await runWithRepoStamp(stamp);
+
+    // HASH_A is at the current recipe, so it is reused for free.
+    // HASH_B's cached vector was built under v1-old-recipe, so it must be re-bought.
+    expect(openai.embed).toHaveBeenCalledTimes(1);
+    expect(openai.embed.mock.calls[0][0]).toEqual([buildEmbedText(fingerprintB)]);
+
+    const savedA = savedDocs.find((doc) => doc.bodyHash === HASH_A);
+    const savedB = savedDocs.find((doc) => doc.bodyHash === HASH_B);
+
+    expect(savedA?.embedding).toEqual(currentVector);
+    expect(savedA?.embedVersion).toBe(EMBED_VERSION);
+
+    expect(savedB?.embedding).toEqual(freshVector);
+    expect(savedB?.embedding).not.toEqual(staleVector);
+    expect(savedB?.embedVersion).toBe(EMBED_VERSION);
   });
 });
