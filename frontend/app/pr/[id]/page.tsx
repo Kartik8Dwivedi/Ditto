@@ -1,6 +1,6 @@
 import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
-import { CheckCircle2, GitPullRequest, ShieldAlert, TriangleAlert } from 'lucide-react';
+import { CheckCircle2, CircleDashed, GitPullRequest, ShieldAlert, TriangleAlert } from 'lucide-react';
 import type { PrAnalysis, RepoSummary } from '@/types/ditto';
 import { DittoApiError, fetchPrAnalysis } from '@/services/ditto.api';
 import { findingState } from '@/lib/pr-finding';
@@ -20,8 +20,8 @@ export async function generateMetadata(props: PageProps<'/pr/[id]'>): Promise<Me
   }
 }
 
-/** Order proven findings first, then suspected, then novel. */
-const STATE_RANK = { proven: 0, suspected: 1, novel: 2 } as const;
+/** Order proven findings first, then suspected, then the ones we could not check, then novel. */
+const STATE_RANK = { proven: 0, suspected: 1, unevaluated: 2, novel: 3 } as const;
 
 export default async function PrPage(props: PageProps<'/pr/[id]'>) {
   const { id } = await props.params;
@@ -51,8 +51,10 @@ export default async function PrPage(props: PageProps<'/pr/[id]'>) {
   // have. Nothing is invented (§0/§6).
   const proven = pr.findings.filter((f) => findingState(f) === 'proven').length;
   const suspected = pr.findings.filter((f) => findingState(f) === 'suspected').length;
+  const unevaluated = pr.findings.filter((f) => findingState(f) === 'unevaluated').length;
   const novel = pr.findings.filter((f) => findingState(f) === 'novel').length;
-  const hasNonNovelFindings = proven > 0 || suspected > 0;
+  // An unevaluated function was never checked, so it rules out the clean banner too.
+  const hasNonNovelFindings = proven > 0 || suspected > 0 || unevaluated > 0;
 
   return (
     <div className="relative flex min-h-screen flex-1 flex-col overflow-x-hidden bg-canvas text-ink">
@@ -92,6 +94,8 @@ export default async function PrPage(props: PageProps<'/pr/[id]'>) {
                 </a>
               </h1>
               <p className="mt-0.5 font-mono text-[11px] text-ink-muted">
+                {unevaluated > 0 &&
+                  `${(pr.changedFunctions - unevaluated).toLocaleString('en-US')} of `}
                 {pr.changedFunctions.toLocaleString('en-US')} changed function
                 {pr.changedFunctions === 1 ? '' : 's'} analysed for reuse
               </p>
@@ -101,6 +105,14 @@ export default async function PrPage(props: PageProps<'/pr/[id]'>) {
           <div className="flex flex-wrap items-center gap-2">
             <Chip tone="danger" icon={<TriangleAlert className="size-3" />} value={proven} label="proven" />
             <Chip tone="warn" icon={<ShieldAlert className="size-3" />} value={suspected} label="suspected" />
+            {unevaluated > 0 && (
+              <Chip
+                tone="neutral"
+                icon={<CircleDashed className="size-3" />}
+                value={unevaluated}
+                label="not checked"
+              />
+            )}
             <Chip tone="success" icon={<CheckCircle2 className="size-3" />} value={novel} label="novel" />
           </div>
         </div>
@@ -109,6 +121,15 @@ export default async function PrPage(props: PageProps<'/pr/[id]'>) {
           <div className="rounded-lg border border-warn-line/60 bg-warn-bg/20 px-4 py-3 text-[12px] text-ink-muted">
             <span className="font-medium text-warn">Partial analysis.</span> Analysis covered the first
             500 changed files; the rest were not analyzed.
+          </div>
+        )}
+
+        {unevaluated > 0 && (
+          <div className="rounded-lg border border-warn-line/60 bg-warn-bg/20 px-4 py-3 text-[12px] text-ink-muted">
+            <span className="font-medium text-warn">Incomplete analysis.</span>{' '}
+            {unevaluated.toLocaleString('en-US')} of {pr.changedFunctions.toLocaleString('en-US')}{' '}
+            changed function{pr.changedFunctions === 1 ? '' : 's'} could not be checked, so this PR
+            may still contain reinvented logic.
           </div>
         )}
 
@@ -153,13 +174,17 @@ function Chip({
   value,
   label,
 }: {
-  tone: 'danger' | 'warn' | 'success';
+  tone: 'danger' | 'warn' | 'success' | 'neutral';
   icon: React.ReactNode;
   value: number;
   label: string;
 }) {
-  const color =
-    tone === 'danger' ? 'text-danger' : tone === 'warn' ? 'text-warn' : 'text-success';
+  const color = {
+    danger: 'text-danger',
+    warn: 'text-warn',
+    success: 'text-success',
+    neutral: 'text-ink-muted',
+  }[tone];
   return (
     <span className="inline-flex items-center gap-1.5 rounded-md border border-line bg-inset px-2 py-1 font-mono text-[11px]">
       <span className={color}>{icon}</span>

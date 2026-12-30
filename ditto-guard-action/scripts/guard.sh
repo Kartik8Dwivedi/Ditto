@@ -152,6 +152,21 @@ report="$(mktemp)"
         else "" end)
       end)
     ' <<<"$findings"
+    if [[ "$unevaluated_count" -gt 0 ]]; then
+      echo ""
+      echo "⚠️ **${unevaluated_count}** of ${changed} changed function(s) could not be checked, so this result is incomplete."
+    fi
+  fi
+  if [[ "$unevaluated_count" -gt 0 ]]; then
+    echo ""
+    # Capped: an outage can hit every function of a large PR, and GitHub rejects very long comments.
+    jq -r --argjson max 20 '
+      [.[] | select(.unevaluated == true)] |
+      (.[:$max][] |
+        "- ❔ not checked: `" + .newFunction.name + "` (`" + .newFunction.file + ":" + (.newFunction.startLine|tostring) + "`)" +
+        (if .unevaluatedReason then " — " + .unevaluatedReason else "" end)),
+      (if length > $max then "- …and " + ((length - $max)|tostring) + " more" else empty end)
+    ' <<<"$findings"
   fi
   echo ""
   if [[ "$unevaluated_count" -gt 0 ]]; then

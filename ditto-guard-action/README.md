@@ -55,8 +55,9 @@ it to the API, waits for the result, and posts a comment when it finds reinvente
 not executed — Ditto never claims proof it doesn't have.
 
 ⚠️ **could not be checked** means Ditto failed to analyse some of the changed functions, so
-the result is incomplete. The report says how many instead of showing ✅. This alone does not
-fail the check or post a first comment.
+the result is incomplete. The report says how many and names up to 20 of them, also next to
+duplicates it did find, and never shows ✅. This alone does not fail the check or post a first
+comment.
 
 ## How it works
 

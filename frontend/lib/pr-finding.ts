@@ -5,17 +5,20 @@
  * The honesty rule (docs/RESUME_BUILD.md §0/§3.5) lives here so it is enforced
  * in exactly one place:
  *
+ *   · unevaluated                → neutral. Never checked, so it claims nothing.
  *   · verdict 'novel' / no match → green. Nothing was reinvented.
  *   · proof 'executed'           → we ran both functions. Only this may go red.
  *   · anything else (suspected)  → amber. The model suspects; it did not prove.
  *
- * There is no path where a 'suspected' finding is rendered as proven.
+ * There is no path where a 'suspected' finding is rendered as proven, or where an
+ * unevaluated one is rendered as novel: its 'novel' verdict is only a placeholder.
  */
 import type { ClusterDetail, ClusterMember, PrFinding } from '@/types/ditto';
 
-export type PrFindingState = 'proven' | 'suspected' | 'novel';
+export type PrFindingState = 'proven' | 'suspected' | 'unevaluated' | 'novel';
 
 export function findingState(finding: PrFinding): PrFindingState {
+  if (finding.unevaluated) return 'unevaluated';
   if (finding.verdict === 'novel' || finding.match === null) return 'novel';
   return finding.proof === 'executed' ? 'proven' : 'suspected';
 }
