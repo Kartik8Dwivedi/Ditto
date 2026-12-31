@@ -197,7 +197,7 @@ class PipelineService {
       maxFunctions,
       candidateCap,
       onStage,
-      crossLanguage = AppConfig.CLUSTER_CROSS_LANGUAGE
+      crossLanguage = AppConfig.CLUSTER_CROSS_LANGUAGE,
     } = options;
 
     // The live path supplies functions in memory; the local CLI reads the cache
@@ -300,8 +300,7 @@ class PipelineService {
       onStats: (stats) => {
         clusteringStats = stats;
       },
-    }
-    );
+    });
     // Guard against over-clustering: a generous threshold buys recall at the
     // cost of adjudication calls, so the candidate count and the biggest cluster
     // are logged — each candidate is one flagship call we are about to pay for.
@@ -396,7 +395,7 @@ class PipelineService {
             ...(divergence ? { divergence } : {}),
             isSuppressed: isClusterSuppressed,
             ...(suppressionReason ? { suppressionReason } : {}),
-            languages: Array.from(new Set(members.map(member => member.language))),
+            languages: Array.from(new Set(members.map((member) => member.language))),
           };
         })
       )
@@ -504,7 +503,7 @@ const toStatsCluster = (doc: Partial<ICluster>): StatsCluster => ({
   confidence: doc.confidence ?? 0,
   disagreementRisk: doc.disagreementRisk ?? 'none',
   isSuppressed: doc.isSuppressed ?? false,
-  languages: doc.languages
+  languages: doc.languages,
 });
 
 export default PipelineService;

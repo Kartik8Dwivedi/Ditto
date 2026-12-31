@@ -90,4 +90,12 @@ describe('ClusterModel divergence schema', () => {
     const doc = new ClusterModel(baseCluster);
     expect(doc.validateSync()).toBeUndefined();
   });
+
+  it('leaves cohesion absent when it was not measured', () => {
+    const doc = new ClusterModel(baseCluster);
+
+    expect(doc.validateSync()).toBeUndefined();
+    expect(doc.cohesion).toBeUndefined();
+    expect(doc.toObject()).not.toHaveProperty('cohesion');
+  });
 });

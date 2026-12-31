@@ -308,6 +308,129 @@ e434559c8e9a:41cf18cc268b # intentional test pair
     // key-lookup returned 0 because the adjudicator dropped B from the candidate.
     expect(savedClusterDocs[0].cohesion).toBeCloseTo(0.8, 10);
   });
+
+  const runAdjudicatedPair = async (options: {
+    memberIds: string[];
+    mutateDocs?: (docs: Array<Record<string, unknown>>) => void;
+  }): Promise<Partial<ICluster>[]> => {
+    const repoId = '6a5a506029d58c7241f1fd90';
+    const vector = [1, 0];
+    const makeDoc = (fn: typeof fnA, id: string) => ({
+      ...fn,
+      _id: { toString: () => id },
+      repoId,
+      embedding: vector as number[] | undefined,
+      params: [],
+      fingerprint: { domain: 'math', inputs: [], outputs: [] },
+    });
+    const docA = makeDoc(fnA, 'id-a');
+    const docB = makeDoc(fnB, 'id-b');
+    const docs = [docA, docB];
+
+    const repoRepository = {
+      upsertSnapshot: vi
+        .fn()
+        .mockResolvedValue({ _id: { toString: () => repoId }, embedVersion: 'v2-purpose-shape' }),
+      update: vi.fn().mockResolvedValue(undefined),
+      saveStats: vi.fn().mockResolvedValue(undefined),
+    };
+    const functionRepository = {
+      findCachedDerivations: vi.fn().mockResolvedValue([]),
+      replaceForRepo: vi.fn().mockResolvedValue(docs),
+    };
+    let savedClusterDocs: Partial<ICluster>[] = [];
+    const clusterRepository = {
+      replaceForRepo: vi
+        .fn()
+        .mockImplementation((_rId: string, clusterDocs: Partial<ICluster>[]) => {
+          savedClusterDocs = clusterDocs;
+          return Promise.resolve(clusterDocs);
+        }),
+    };
+    const fingerprint = { domain: 'math', inputs: [], outputs: [] };
+    const fingerprintService = {
+      fingerprintAll: vi.fn().mockResolvedValue({
+        byHash: new Map([
+          [HASH_A, fingerprint],
+          [HASH_B, fingerprint],
+        ]),
+        apiCalls: 0,
+        reusedFromCache: 2,
+        failed: 0,
+      }),
+    };
+    const embeddingService = {
+      embedAll: vi.fn().mockResolvedValue({
+        byHash: new Map([
+          [HASH_A, vector],
+          [HASH_B, vector],
+        ]),
+        embedded: 0,
+        reusedFromCache: 2,
+      }),
+    };
+    const adjudicateService = {
+      adjudicateAll: vi.fn().mockImplementation(async () => {
+        options.mutateDocs?.(docs);
+        return {
+          clusters: [
+            {
+              memberIds: options.memberIds,
+              canonicalId: options.memberIds[0],
+              behaviorSummary: 'same jobs',
+              domain: 'math',
+              differences: [],
+              disagreementRisk: 'none',
+              confidence: 0.95,
+              probeInputs: [],
+            },
+          ],
+          rejected: 0,
+          failed: 0,
+        };
+      }),
+    };
+    const probeService = { probe: vi.fn().mockResolvedValue(undefined) };
+
+    const pipeline = new PipelineService({
+      repoRepository: repoRepository as never,
+      functionRepository: functionRepository as never,
+      clusterRepository: clusterRepository as never,
+      fingerprintService: fingerprintService as never,
+      embeddingService: embeddingService as never,
+      adjudicateService: adjudicateService as never,
+      probeService: probeService as never,
+    });
+
+    await pipeline.run({
+      owner: 'test-owner',
+      name: 'test-repo',
+      functions: [fnA, fnB],
+      commit: 'abc1234',
+    });
+
+    return savedClusterDocs;
+  };
+
+  it('omits cohesion when fewer than two members survive adjudication', async () => {
+    const savedClusterDocs = await runAdjudicatedPair({ memberIds: ['id-a'] });
+
+    expect(savedClusterDocs).toHaveLength(1);
+    expect(savedClusterDocs[0].functionIds).toHaveLength(1);
+    expect(savedClusterDocs[0]).not.toHaveProperty('cohesion');
+  });
+
+  it('omits cohesion when a surviving member has no embedding', async () => {
+    const savedClusterDocs = await runAdjudicatedPair({
+      memberIds: ['id-a', 'id-b'],
+      mutateDocs: (docs) => {
+        (docs[1] as { embedding?: number[] }).embedding = undefined;
+      },
+    });
+
+    expect(savedClusterDocs).toHaveLength(1);
+    expect(savedClusterDocs[0]).not.toHaveProperty('cohesion');
+  });
 });
 
 describe('PipelineService embedding cache gating', () => {
