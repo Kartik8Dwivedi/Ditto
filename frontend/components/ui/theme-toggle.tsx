@@ -41,7 +41,11 @@ export function ThemeToggle({ className }: { className?: string }) {
   const toggle = () => {
     const next: Theme = theme === 'dark' ? 'light' : 'dark';
     applyTheme(next);
-    window.localStorage.setItem(STORAGE_KEY, next);
+    try {
+      window.localStorage.setItem(STORAGE_KEY, next);
+    } catch {
+      // Storage can be blocked or full; the theme still applies for this session.
+    }
   };
 
   return (
