@@ -18,8 +18,11 @@ export interface ICluster {
   differences: string[];
   disagreementRisk: DisagreementRisk;
   confidence: number;
-  /** Mean pairwise cosine similarity of the members — why they were grouped. */
-  cohesion: number;
+  /**
+   * Mean pairwise cosine similarity of the final adjudicated members — why they
+   * were grouped. Absent when it could not be measured, rather than 0.
+   */
+  cohesion?: number;
   /** JSON-encoded arg arrays, e.g. '["00919876543210"]'. */
   probeInputs: string[];
   divergence?: DivergenceTable;
@@ -109,7 +112,7 @@ const clusterSchema = new mongoose.Schema<ICluster>(
       default: 'none',
     },
     confidence: { type: Number, required: true, min: 0, max: 1 },
-    cohesion: { type: Number, default: 0 },
+    cohesion: { type: Number },
     probeInputs: { type: [String], default: [] },
     divergence: { type: divergenceSchema, default: undefined },
     isSuppressed: { type: Boolean, default: false },

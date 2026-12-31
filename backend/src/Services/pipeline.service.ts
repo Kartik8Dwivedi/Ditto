@@ -9,7 +9,11 @@ import FingerprintService from './fingerprint.service.js';
 import EmbeddingService, { EMBED_VERSION } from './embedding.service.js';
 import AdjudicateService, { type AdjudicationMember } from './adjudicate.service.js';
 import ProbeService from './probe.service.js';
-import { findCandidateClusters, type ClusterableFunction } from './cluster.service.js';
+import {
+  cosineSimilarity,
+  findCandidateClusters,
+  type ClusterableFunction,
+} from './cluster.service.js';
 import { computeRepoStats, type StatsCluster } from './stats.service.js';
 import { RepoRepository, FunctionRepository, ClusterRepository } from '../Repository/index.js';
 import logger from '../Config/logger.js';
@@ -138,8 +142,29 @@ const toClusterable = (doc: HydratedDocument<IFunction>): ClusterableFunction =>
   language: (doc.language as 'ts' | 'python') ?? 'ts',
 });
 
-/** Stable identity for a candidate cluster, so cohesion survives adjudication. */
-const clusterKey = (ids: string[]): string => [...ids].sort().join('|');
+/**
+ * Mean pairwise cosine similarity over the final adjudicated members' embeddings.
+ * Returns undefined when cohesion cannot be measured (fewer than two embedded
+ * members) so "unknown" is stored as absent instead of a misleading 0.
+ */
+const cohesionOver = (members: HydratedDocument<IFunction>[]): number | undefined => {
+  if (members.length < 2) return undefined;
+  const vectors: number[][] = [];
+  for (const member of members) {
+    const embedding = member.embedding;
+    if (!embedding || embedding.length === 0) return undefined;
+    vectors.push(embedding);
+  }
+  let total = 0;
+  let pairs = 0;
+  for (let i = 0; i < vectors.length; i += 1) {
+    for (let j = i + 1; j < vectors.length; j += 1) {
+      total += cosineSimilarity(vectors[i], vectors[j]);
+      pairs += 1;
+    }
+  }
+  return pairs === 0 ? undefined : total / pairs;
+};
 
 class PipelineService {
   private readonly openai: OpenAIService;
@@ -172,7 +197,7 @@ class PipelineService {
       maxFunctions,
       candidateCap,
       onStage,
-      crossLanguage = AppConfig.CLUSTER_CROSS_LANGUAGE
+      crossLanguage = AppConfig.CLUSTER_CROSS_LANGUAGE,
     } = options;
 
     // The live path supplies functions in memory; the local CLI reads the cache
@@ -275,8 +300,7 @@ class PipelineService {
       onStats: (stats) => {
         clusteringStats = stats;
       },
-    }
-    );
+    });
     // Guard against over-clustering: a generous threshold buys recall at the
     // cost of adjudication calls, so the candidate count and the biggest cluster
     // are logged — each candidate is one flagship call we are about to pay for.
@@ -293,7 +317,6 @@ class PipelineService {
     // ---- stage 4: adjudicate (flagship, one cluster per call) ----
     await onStage?.('adjudicate');
     const byId = new Map(saved.map((doc) => [doc._id.toString(), doc]));
-    const cohesionByKey = new Map(candidates.map((c) => [clusterKey(c.memberIds), c.cohesion]));
 
     const memberSets: AdjudicationMember[][] = candidates.map((candidate) =>
       candidate.memberIds.map((id) => {
@@ -354,6 +377,7 @@ class PipelineService {
             };
           });
 
+          const cohesion = cohesionOver(memberDocs);
           const divergence = await this.probeService.probe(members, cluster.probeInputs);
 
           return {
@@ -366,12 +390,12 @@ class PipelineService {
             differences: cluster.differences,
             disagreementRisk: cluster.disagreementRisk,
             confidence: cluster.confidence,
-            cohesion: cohesionByKey.get(clusterKey(cluster.memberIds)) ?? 0,
+            ...(cohesion !== undefined ? { cohesion } : {}),
             probeInputs: cluster.probeInputs,
             ...(divergence ? { divergence } : {}),
             isSuppressed: isClusterSuppressed,
             ...(suppressionReason ? { suppressionReason } : {}),
-            languages: Array.from(new Set(members.map(member => member.language))),
+            languages: Array.from(new Set(members.map((member) => member.language))),
           };
         })
       )
@@ -479,7 +503,7 @@ const toStatsCluster = (doc: Partial<ICluster>): StatsCluster => ({
   confidence: doc.confidence ?? 0,
   disagreementRisk: doc.disagreementRisk ?? 'none',
   isSuppressed: doc.isSuppressed ?? false,
-  languages: doc.languages
+  languages: doc.languages,
 });
 
 export default PipelineService;
