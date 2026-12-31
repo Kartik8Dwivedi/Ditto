@@ -235,6 +235,31 @@ describe('ProbeService.probe — real execution', () => {
     expect(table!.rows[0].diverged).toBe(false);
   });
 
+  it('runs two members that both read a same-file const, with preambles, without ReferenceError', async () => {
+    // Both sides depend on the same-file lookup table. Without preambles each
+    // throws ReferenceError; with them both must run and agree.
+    const preamble = `const TABLE = { a: 1, b: 2 };`;
+    const table = await new ProbeService().probe(
+      [
+        { id: 'pr', body: 'function lookupPr(k: string): number { return TABLE[k as "a" | "b"]; }', isPure: true, preamble },
+        { id: 'baseline', body: 'function lookupBase(k: string): number { return TABLE[k as "a" | "b"]; }', isPure: true, preamble },
+      ],
+      ['["a"]', '["b"]']
+    );
+
+    expect(table).toBeDefined();
+    expect(table!.executed).toBe(true);
+    for (const row of table!.rows) {
+      expect(row.diverged).toBe(false);
+      for (const result of row.results) {
+        expect(result.error ?? '').not.toMatch(/ReferenceError/);
+        expect(result.output).not.toBe('');
+      }
+    }
+    expect(table!.rows[0].results[0].output).toBe('1');
+    expect(table!.rows[1].results[0].output).toBe('2');
+  });
+
   it('runs a function that reads module state, via its preamble', async () => {
     // The currencyToAmount case: pure only because it reads module-level config
     // through a same-file helper. Without the preamble it throws ReferenceError

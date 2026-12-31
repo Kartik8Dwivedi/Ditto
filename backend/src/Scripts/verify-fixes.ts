@@ -8,6 +8,7 @@ import OpenAIService from '../Services/openai.service.js';
 import EmbeddingService, { EMBED_VERSION } from '../Services/embedding.service.js';
 import AdjudicateService, { type AdjudicationMember } from '../Services/adjudicate.service.js';
 import ProbeService from '../Services/probe.service.js';
+import { toProbeMember } from '../Services/probe-member.js';
 import { findCandidateClusters, type ClusterableFunction } from '../Services/cluster.service.js';
 import logger from '../Config/logger.js';
 import type { Fingerprint } from '../Models/contracts.js';
@@ -156,12 +157,7 @@ const main = async (): Promise<void> => {
 
       // ---- probe the equivalent subset (free) ----
       const table = await new ProbeService().probe(
-        adjudicated.memberIds.map((id) => ({
-          id,
-          body: byId.get(id)!.body,
-          isPure: byId.get(id)!.isPure,
-          preamble: byId.get(id)!.preamble,
-        })),
+        adjudicated.memberIds.map((id) => toProbeMember(byId.get(id)!, id)),
         [...new Set([TARGET_INPUT, ...adjudicated.probeInputs])]
       );
 

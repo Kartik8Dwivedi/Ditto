@@ -4,6 +4,7 @@ import FingerprintService from './fingerprint.service.js';
 import EmbeddingService, { EMBED_VERSION } from './embedding.service.js';
 import AdjudicateService from './adjudicate.service.js';
 import ProbeService from './probe.service.js';
+import { toProbeMember } from './probe-member.js';
 import IndexerService from './indexer/indexer.service.js';
 import PipelineService from './pipeline.service.js';
 import TasksService from './tasks.service.js';
@@ -644,20 +645,8 @@ class PrService {
       if (bothPure) {
         const table = await this.probeService.probe(
           [
-            {
-              id: 'pr',
-              body: fn.body,
-              isPure: fn.isPure,
-              language: fn.language ?? 'ts',
-              preamble: fn.preamble,
-            },
-            {
-              id: 'baseline',
-              body: existingDoc.body,
-              isPure: existingDoc.isPure,
-              language: (existingDoc.language as 'ts' | 'python' | undefined) ?? 'ts',
-              preamble: existingDoc.preamble,
-            },
+            toProbeMember(fn, 'pr'),
+            toProbeMember(existingDoc, 'baseline'),
           ],
           adjudicated.probeInputs
         );
