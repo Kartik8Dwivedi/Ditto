@@ -1,4 +1,4 @@
-import { ArrowRight, CheckCircle2, FileCode2, TriangleAlert } from 'lucide-react';
+import { ArrowRight, CheckCircle2, CircleDashed, FileCode2, TriangleAlert } from 'lucide-react';
 import type { ClusterMember, PrFinding } from '@/types/ditto';
 import { cn } from '@/lib/utils';
 import { findingDiverged, findingState, findingToCluster } from '@/lib/pr-finding';
@@ -12,16 +12,37 @@ import { TruthBadge } from '@/components/cluster/truth-badge';
  * existing `DivergenceTable`, the honesty badge is the existing `TruthBadge`,
  * and the new-vs-existing labelling is driven by `member.origin === 'pr'`.
  *
- * The three states come from `findingState` (the single honesty gate):
- *   novel     → green, "no reinvention found".
- *   proven    → executed; may show the red divergence table.
- *   suspected → amber; NEVER a table, NEVER the word "proven".
+ * The four states come from `findingState` (the single honesty gate):
+ *   novel       → green, "no reinvention found".
+ *   unevaluated → neutral, "could not be checked"; NEVER green.
+ *   proven      → executed; may show the red divergence table.
+ *   suspected   → amber; NEVER a table, NEVER the word "proven".
  */
 export function PrFindingCard({ finding, index }: { finding: PrFinding; index: number }) {
   const state = findingState(finding);
   const cluster = findingToCluster(finding, index);
   const prMember = cluster.members.find((m) => m.origin === 'pr')!;
   const baseMember = cluster.members.find((m) => m.origin === 'baseline');
+
+  if (state === 'unevaluated') {
+    return (
+      <article className="animate-rise rounded-xl border border-dashed border-line-strong bg-panel p-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <CircleDashed aria-hidden className="size-4 text-ink-subtle" />
+          <h3 className="font-mono text-[14px] font-semibold text-ink">{prMember.name}</h3>
+          <Badge tone="ai">New in this PR</Badge>
+          <Badge tone="neutral">Could not be checked</Badge>
+        </div>
+        <p className="mt-2 text-[13px] leading-relaxed text-ink-muted">
+          Ditto {finding.unevaluatedReason ?? 'could not check this function'}, so it was not compared
+          with the existing code. It may or may not reinvent something.
+        </p>
+        <div className="mt-3">
+          <FunctionRef member={prMember} />
+        </div>
+      </article>
+    );
+  }
 
   if (state === 'novel') {
     return (
