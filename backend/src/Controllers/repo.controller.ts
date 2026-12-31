@@ -2,7 +2,7 @@ import type { Request, Response } from 'express';
 
 import { IntelligenceService } from '../Services/index.js';
 import { sendSuccess } from '../Utils/index.js';
-import type { RepoIdParams } from '../Validators/repo.validator.js';
+import type { RepoBadgeParams, RepoIdParams } from '../Validators/repo.validator.js';
 
 /**
  * Repo endpoints — the Intelligence Map's data source.
@@ -24,4 +24,15 @@ export const getRepo = async (req: Request, res: Response): Promise<void> => {
   const { repoId } = req.params as unknown as RepoIdParams;
   const detail = await intelligenceService.getRepoDetail(repoId);
   sendSuccess(res, { data: detail, message: 'Repo fetched' });
+};
+
+/**
+ * Shields.io endpoint badge. Returns the flat shields schema (not our API
+ * envelope) because shields.io fetches and renders this JSON directly.
+ */
+export const getRepoBadge = async (req: Request, res: Response): Promise<void> => {
+  intelligenceService ??= new IntelligenceService();
+  const { owner, name } = req.params as unknown as RepoBadgeParams;
+  const badge = await intelligenceService.getHealthBadge(owner, name);
+  res.json(badge);
 };
