@@ -27,6 +27,12 @@ const PILL_CLASS: Record<string, string> = {
   'High Duplication Risk': 'text-danger',
 };
 
+const PILL_CLASSES: Record<string, string> = {
+  Healthy: 'bg-success-bg/25 border-success-line text-success',
+  'Needs Consolidation': 'bg-warn-bg/25 border-warn-line text-warn',
+  'High Duplication Risk': 'bg-danger-bg/25 border-danger-line text-danger',
+};
+
 function glowOf(container: HTMLElement): HTMLElement {
   const glow = Array.from(container.querySelectorAll('div')).find((element) =>
     element.className.includes('opacity-[0.06]'),
@@ -49,6 +55,18 @@ describe('scoreBand', () => {
   it('treats 50 as Needs Consolidation and 49 as not', () => {
     expect(scoreBand(50).note).toBe('Needs Consolidation');
     expect(scoreBand(49).note).toBe('High Duplication Risk');
+  });
+
+  it.each([
+    [100, 'Healthy'],
+    [80, 'Healthy'],
+    [79, 'Needs Consolidation'],
+    [50, 'Needs Consolidation'],
+    [49, 'High Duplication Risk'],
+    [0, 'High Duplication Risk'],
+  ])('returns the full pill class set for score %i', (score, note) => {
+    expect(scoreBand(score).note).toBe(note);
+    expect(scoreBand(score).pill).toBe(PILL_CLASSES[note]);
   });
 });
 
@@ -81,6 +99,7 @@ describe('DittoScore', () => {
 
       expect(bandFromTokens(glowOf(container), GLOW_CLASS)).toBe(note);
       expect(bandFromTokens(pill, PILL_CLASS)).toBe(note);
+      expect(pill.className).toContain(PILL_CLASSES[note]);
     },
   );
 });
