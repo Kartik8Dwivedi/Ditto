@@ -1,0 +1,19 @@
+{
+  "bands": [
+    {
+      "minScore": 80,
+      "healthBadgeColor": "green",
+      "label": "Healthy"
+    },
+    {
+      "minScore": 50,
+      "healthBadgeColor": "yellow",
+      "label": "Needs Consolidation"
+    },
+    {
+      "minScore": 0,
+      "healthBadgeColor": "red",
+      "label": "High Duplication Risk"
+    }
+  ]
+}
