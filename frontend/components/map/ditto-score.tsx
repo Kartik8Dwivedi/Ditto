@@ -3,9 +3,31 @@ import { CountUp } from './count-up';
 
 /** Exported so the Markdown report (lib/repo-report.ts) names the same band. */
 export function scoreBand(score: number) {
-  if (score >= 80) return { text: 'text-success', bar: 'bg-success', note: 'Healthy' };
-  if (score >= 50) return { text: 'text-warn', bar: 'bg-warn', note: 'Needs Consolidation' };
-  return { text: 'text-danger', bar: 'bg-danger', note: 'High Duplication Risk' };
+  if (score >= 80) {
+    return {
+      text: 'text-success',
+      bar: 'bg-success',
+      glow: 'bg-success',
+      pill: 'bg-success-bg/25 border-success-line text-success',
+      note: 'Healthy',
+    };
+  }
+  if (score >= 50) {
+    return {
+      text: 'text-warn',
+      bar: 'bg-warn',
+      glow: 'bg-warn',
+      pill: 'bg-warn-bg/25 border-warn-line text-warn',
+      note: 'Needs Consolidation',
+    };
+  }
+  return {
+    text: 'text-danger',
+    bar: 'bg-danger',
+    glow: 'bg-danger',
+    pill: 'bg-danger-bg/25 border-danger-line text-danger',
+    note: 'High Duplication Risk',
+  };
 }
 
 export function DittoScore({ score }: { score: number }) {
@@ -16,9 +38,7 @@ export function DittoScore({ score }: { score: number }) {
       {/* Background ambient glow matching the rating tone */}
       <div className={cn(
         "absolute -right-8 -bottom-8 -z-10 h-24 w-24 rounded-full opacity-[0.06] blur-[24px] pointer-events-none",
-        score >= 80 && "bg-success",
-        score >= 50 && score < 80 && "bg-warn",
-        score < 50 && "bg-danger"
+        tone.glow
       )} />
 
       <div className="flex items-center justify-between">
@@ -27,9 +47,7 @@ export function DittoScore({ score }: { score: number }) {
         </h3>
         <div className={cn(
           "rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider border",
-          score >= 80 && "bg-success-bg/25 border-success-line text-success",
-          score >= 50 && score < 80 && "bg-warn-bg/25 border-warn-line text-warn",
-          score < 50 && "bg-danger-bg/25 border-danger-line text-danger"
+          tone.pill
         )}>
           {tone.note}
         </div>
