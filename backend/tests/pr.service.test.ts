@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 
-import PrService from '../src/Services/pr.service.js';
+import PrService, { toPrAnalysis } from '../src/Services/pr.service.js';
 import ProbeService from '../src/Services/probe.service.js';
-import { prAnalysisSchema } from '../src/Models/prAnalysis.model.js';
+import PrAnalysisModel, { prAnalysisSchema } from '../src/Models/prAnalysis.model.js';
 import { EMBED_VERSION } from '../src/Services/embedding.service.js';
 import type { ExtractedFunction, Fingerprint } from '../src/Models/contracts.js';
 import mongoose from 'mongoose';
@@ -64,7 +64,13 @@ const prFunction = (opts: { isPure: boolean }): ExtractedFunction => ({
 
 const repo = { _id: { toString: () => 'repo-1' }, owner: 'o', name: 'r' };
 
-const makeService = (opts: { existing: unknown[]; adjudicate: unknown; clusters?: unknown[] }) =>
+const makeService = (opts: {
+  existing: unknown[];
+  adjudicate: unknown;
+  clusters?: unknown[];
+  fingerprints?: Map<string, Fingerprint>;
+  embeddings?: Map<string, number[]>;
+}) =>
   new PrService({
     functionRepository: {
       findByRepo: vi.fn().mockResolvedValue(opts.existing),
@@ -72,12 +78,14 @@ const makeService = (opts: { existing: unknown[]; adjudicate: unknown; clusters?
     } as never,
     clusterRepository: { findByRepo: vi.fn().mockResolvedValue(opts.clusters ?? []) } as never,
     fingerprintService: {
-      fingerprintAll: vi
-        .fn()
-        .mockResolvedValue({ byHash: new Map([['pr-body-hash', stringNumberFingerprint]]) }),
+      fingerprintAll: vi.fn().mockResolvedValue({
+        byHash: opts.fingerprints ?? new Map([['pr-body-hash', stringNumberFingerprint]]),
+      }),
     } as never,
     embeddingService: {
-      embedAll: vi.fn().mockResolvedValue({ byHash: new Map([['pr-body-hash', [1, 0, 0]]]) }),
+      embedAll: vi.fn().mockResolvedValue({
+        byHash: opts.embeddings ?? new Map([['pr-body-hash', [1, 0, 0]]]),
+      }),
     } as never,
     adjudicateService: { adjudicate: vi.fn().mockResolvedValue(opts.adjudicate) } as never,
     // The real prober — the executed divergence is genuinely run.
@@ -154,6 +162,42 @@ describe('PrService.analyzeChangedFunctions', () => {
     expect(findings[0].proof).toBe('none');
     expect(findings[0].match).toBeNull();
     expect(findings[0].divergence).toBeNull();
+    // It was checked, so it must not be confused with one that was not.
+    expect(findings[0].unevaluated).toBeUndefined();
+  });
+
+  it('unevaluated — a function we could not fingerprint is marked, not passed off as novel', async () => {
+    const service = makeService({
+      existing: [truncateDoc({ isPure: true })],
+      adjudicate: MATCHED_ADJUDICATION,
+      fingerprints: new Map(),
+      embeddings: new Map(),
+    });
+
+    const findings = await service.analyzeChangedFunctions(repo as never, [
+      prFunction({ isPure: true }),
+    ]);
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0].newFunction.name).toBe('shorten');
+    expect(findings[0].unevaluated).toBe(true);
+    expect(findings[0].unevaluatedReason).toBe('could not fingerprint this function');
+  });
+
+  it('unevaluated — a fingerprinted function without an embedding says so in its reason', async () => {
+    const service = makeService({
+      existing: [truncateDoc({ isPure: true })],
+      adjudicate: MATCHED_ADJUDICATION,
+      embeddings: new Map(),
+    });
+
+    const findings = await service.analyzeChangedFunctions(repo as never, [
+      prFunction({ isPure: true }),
+    ]);
+
+    expect(findings).toHaveLength(1);
+    expect(findings[0].unevaluated).toBe(true);
+    expect(findings[0].unevaluatedReason).toBe('could not embed this function');
   });
 
   it('marks a finding as suppressed when matched pair is configured in .dittoignore', async () => {
@@ -394,6 +438,50 @@ describe('PrService.analyze with .dittoignore', () => {
 
     expect(result.changedFunctions).toBe(1);
     expect(result.filesTruncated).toBe(true);
+    expect(result.unevaluatedFunctions).toBe(0);
+  });
+
+  it('saves how many changed functions could not be evaluated', async () => {
+    const createPrAnalysis = vi.fn().mockImplementation((doc) => ({ ...doc, _id: 'pa-1' }));
+    const source = 'export function a() {\n  return 1;\n}\nexport function b() {\n  return 2;\n}';
+    const service = new PrService({
+      githubPr: {
+        getChangedFiles: vi.fn().mockResolvedValue([
+          {
+            filename: 'src/app.ts',
+            status: 'added',
+            patch: `@@ -0,0 +1,6 @@\n+${source.replaceAll('\n', '\n+')}`,
+          },
+        ]),
+      } as never,
+      fetchRepoFiles: vi.fn().mockResolvedValue({
+        files: new Map([['src/app.ts', source]]),
+        commit: 'head-sha-123',
+        skipped: [],
+      }),
+      prAnalysisRepository: { create: createPrAnalysis } as never,
+    });
+
+    const evaluated = {
+      newFunction: { name: 'a', file: 'src/app.ts', startLine: 1, endLine: 3 },
+      match: null,
+      verdict: 'novel' as const,
+      similarity: 0,
+      confidence: 0,
+      usedBy: [],
+      divergence: null,
+      proof: 'none' as const,
+    };
+    vi.spyOn(service, 'analyzeChangedFunctions').mockResolvedValue([
+      evaluated,
+      { ...evaluated, unevaluated: true, unevaluatedReason: 'could not fingerprint this function' },
+    ]);
+
+    await service.analyze({ owner: 'o', name: 'r' } as never, meta);
+
+    expect(createPrAnalysis).toHaveBeenCalledWith(
+      expect.objectContaining({ changedFunctions: 2, unevaluatedFunctions: 1 })
+    );
   });
 
   it('SCHEMA: prAnalysisSchema findings embed suppressionKey so Mongoose does not strip it on save', () => {
@@ -404,5 +492,29 @@ describe('PrService.analyze with .dittoignore', () => {
       expect(findingsPath.schema.paths).toHaveProperty('suppressionKey');
       expect(findingsPath.schema.path('suppressionKey')).toBeDefined();
     }
+  });
+
+  it('SCHEMA: unevaluated fields survive the model and reach the API shape', () => {
+    const findingsPath = prAnalysisSchema.path('findings');
+    expect(findingsPath).toBeInstanceOf(mongoose.Schema.Types.DocumentArray);
+    if (findingsPath instanceof mongoose.Schema.Types.DocumentArray) {
+      expect(findingsPath.schema.paths).toHaveProperty('unevaluated');
+      expect(findingsPath.schema.paths).toHaveProperty('unevaluatedReason');
+    }
+
+    const doc = new PrAnalysisModel({
+      unevaluatedFunctions: 1,
+      createdAt: new Date(0),
+      findings: [
+        { unevaluated: true, unevaluatedReason: 'could not fingerprint this function' },
+        {},
+      ],
+    });
+
+    const analysis = toPrAnalysis(doc);
+    expect(analysis.unevaluatedFunctions).toBe(1);
+    expect(analysis.findings[0].unevaluated).toBe(true);
+    expect(analysis.findings[0].unevaluatedReason).toBe('could not fingerprint this function');
+    expect(analysis.findings[1].unevaluated).toBe(false);
   });
 });

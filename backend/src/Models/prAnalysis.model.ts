@@ -24,6 +24,8 @@ export interface IPrAnalysis {
   changedFunctions: number;
   /** Whether changed-file collection stopped at the configured page cap. */
   filesTruncated: boolean;
+  /** How many of `changedFunctions` a tooling failure kept from being checked. */
+  unevaluatedFunctions: number;
   /** One finding per changed function, embedded inline. */
   findings: PrFinding[];
   createdAt: Date;
@@ -98,6 +100,8 @@ const prFindingSchema = new mongoose.Schema<PrFinding>(
     suppressed: { type: Boolean, default: false },
     suppressionReason: { type: String },
     suppressionKey: { type: String },
+    unevaluated: { type: Boolean, default: false },
+    unevaluatedReason: { type: String },
   },
   { _id: false }
 );
@@ -112,6 +116,7 @@ export const prAnalysisSchema = new mongoose.Schema<IPrAnalysis>(
     prUrl: { type: String, required: true },
     changedFunctions: { type: Number, default: 0 },
     filesTruncated: { type: Boolean, default: false },
+    unevaluatedFunctions: { type: Number, default: 0 },
     findings: { type: [prFindingSchema], default: [] },
   },
   {

@@ -30,6 +30,8 @@ describe('findingState', () => {
     [{ proof: 'executed' }, 'proven'],
     [{ proof: 'suspected' }, 'suspected'],
     [{ proof: 'none' }, 'suspected'],
+    [{ verdict: 'novel', match: null, proof: 'none', unevaluated: false }, 'novel'],
+    [{ verdict: 'novel', match: null, proof: 'none', unevaluated: true }, 'unevaluated'],
   ] as const)('maps %j to %s', (overrides, expected) => {
     expect(findingState(finding(overrides))).toBe(expected);
   });

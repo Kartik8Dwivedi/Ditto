@@ -246,22 +246,26 @@ class PipelineService {
     // ---- stage 2: embed the fingerprint, never the code ----
     await onStage?.('embed');
     // Cached embeddings are only reusable if they were built with the CURRENT
-    // embed-text recipe. bodyHash is unchanged when the text changes, so without
-    // this check a recipe change (like dropping the behaviour steps in v2) would
-    // silently reuse stale vectors and reproduce the clustering it was meant to
-    // fix. On a version mismatch we ignore the embedding cache and recompute.
-    const embedCacheValid = repo.embedVersion === EMBED_VERSION;
-    if (!embedCacheValid && repo.embedVersion) {
+    // embed-text recipe. bodyHash is unchanged when the text changes, so a
+    // stale vector would silently reproduce the clustering the recipe change
+    // was meant to fix. Check each cached row's own stamp rather than the repo
+    // snapshot's: the cache is content-addressed across repos and commits, and
+    // a new commit snapshot has no stamp at all yet.
+    const cachedEmbeddings = new Map(
+      cached
+        .filter((row) => row.embedVersion === EMBED_VERSION)
+        .map((row) => [row.bodyHash, row.embedding])
+    );
+    const skippedStaleEmbeddings = cached.length - cachedEmbeddings.size;
+    if (repo.embedVersion && repo.embedVersion !== EMBED_VERSION) {
       logger.warn(
-        `embed recipe changed (${repo.embedVersion ?? 'none'} -> ${EMBED_VERSION}) — recomputing all embeddings`
+        `embed recipe changed (${repo.embedVersion} -> ${EMBED_VERSION}) — reusing only cache rows built under the current recipe`
       );
     }
-    const embeddings = await this.embeddingService.embedAll(
-      fingerprints.byHash,
-      embedCacheValid ? new Map(cached.map((row) => [row.bodyHash, row.embedding])) : new Map()
-    );
+    const embeddings = await this.embeddingService.embedAll(fingerprints.byHash, cachedEmbeddings);
     logger.info(
-      `[3/6] embeddings: ${embeddings.embedded} embedded, ${embeddings.reusedFromCache} reused from cache`
+      `[3/6] embeddings: ${embeddings.embedded} embedded, ${embeddings.reusedFromCache} reused from cache, ` +
+        `${skippedStaleEmbeddings} skipped (stale recipe)`
     );
 
     const saved = await this.functionRepository.replaceForRepo(
@@ -273,10 +277,11 @@ class PipelineService {
           repoId: repo._id,
           fingerprint: fingerprints.byHash.get(fn.bodyHash),
           embedding,
-          // Stamp the recipe every stored vector was built under. Reuse above is
-          // gated on embedCacheValid, so an embedding written here is always the
-          // CURRENT recipe. This per-document stamp is what lets the guard path
-          // tell a current vector from a stale cross-repo cache hit.
+          // Stamp the recipe every stored vector was built under. Cache reuse
+          // above only keeps rows already stamped with the CURRENT recipe, so
+          // an embedding written here is always the CURRENT recipe. This
+          // per-document stamp is what lets the guard path tell a current
+          // vector from a stale cross-repo cache hit.
           embedVersion: embedding && embedding.length > 0 ? EMBED_VERSION : undefined,
         };
       })

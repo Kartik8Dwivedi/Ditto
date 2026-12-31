@@ -144,6 +144,13 @@ const novelFinding = (fn: ExtractedFunction, similarity: number): PrFinding => (
   proof: 'none',
 });
 
+/** A function we failed to analyse. Same shape as novel, but it claims nothing. */
+const unevaluatedFinding = (fn: ExtractedFunction, reason: string): PrFinding => ({
+  ...novelFinding(fn, 0),
+  unevaluated: true,
+  unevaluatedReason: reason,
+});
+
 class PrService {
   private readonly repoRepository: RepoRepository;
   private readonly functionRepository: FunctionRepository;
@@ -427,6 +434,7 @@ class PrService {
       prUrl: meta.prUrl,
       changedFunctions: changedFns.length,
       filesTruncated: files.truncated === true,
+      unevaluatedFunctions: findings.filter((finding) => finding.unevaluated).length,
       findings,
     });
   }
@@ -576,8 +584,9 @@ class PrService {
       const fingerprint = fingerprints.get(fn.bodyHash);
       const embedding = embeddings.get(fn.bodyHash);
       if (!fingerprint || !embedding) {
-        logger.warn(`PR: could not fingerprint ${fn.name} — treating as novel`);
-        findings.push(novelFinding(fn, 0));
+        const reason = `could not ${fingerprint ? 'embed' : 'fingerprint'} this function`;
+        logger.warn(`PR: ${reason}: ${fn.name} (${fn.file}) — reporting it as unevaluated`);
+        findings.push(unevaluatedFinding(fn, reason));
         continue;
       }
 
@@ -740,6 +749,7 @@ export const toPrAnalysis = (doc: HydratedDocument<IPrAnalysis>): PrAnalysis => 
   prUrl: doc.prUrl,
   changedFunctions: doc.changedFunctions,
   filesTruncated: doc.filesTruncated,
+  unevaluatedFunctions: doc.unevaluatedFunctions,
   findings: doc.findings,
   createdAt: doc.createdAt.toISOString(),
 });

@@ -47,6 +47,7 @@ export const MOCK_PR_ANALYSIS: PrAnalysis = {
   prUrl: 'https://github.com/cline/cline/pull/4821',
   changedFunctions: 3,
   filesTruncated: false,
+  unevaluatedFunctions: 0,
   createdAt: '2026-08-06T10:15:00.000Z',
   findings: [
     /* 1 ── EXECUTED. Reinvents truncateText, proven to disagree. */
