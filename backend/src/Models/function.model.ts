@@ -61,6 +61,7 @@ const functionSchema = new mongoose.Schema<IFunction>(
     fingerprint: { type: fingerprintSchema, default: undefined },
     embedding: { type: [Number], default: undefined },
     embedVersion: { type: String, default: undefined },
+    preamble: { type: String, default: undefined },
   },
   {
     timestamps: true,

@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import mongoose from 'mongoose';
 
+import FunctionModel from '../src/Models/function.model.js';
 import { parseArgs } from '../src/Scripts/pipeline.js';
 import PipelineService from '../src/Services/pipeline.service.js';
 import EmbeddingService, { EMBED_VERSION, buildEmbedText } from '../src/Services/embedding.service.js';
@@ -192,6 +194,105 @@ e434559c8e9a:41cf18cc268b # intentional test pair
       expect(report.stats.linesRemovable).toBe(0);
       expect(report.stats.callSitesUnifiable).toBe(0);
       expect(report.stats.healthScore).toBe(100);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it('hands the injected ProbeService the preamble that survives the function repository round-trip', async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), 'pipeline-preamble-test-'));
+
+    try {
+      const PREAMBLE = 'const LIMIT = 3;';
+      const fnWithPreamble: ExtractedFunction = {
+        ...fnA,
+        body: 'function fnA(x) { return Math.min(x, LIMIT); }',
+        preamble: PREAMBLE,
+      };
+      await writeFile(
+        path.join(tempDir, 'test-owner-test-repo.json'),
+        JSON.stringify({ owner: 'test-owner', name: 'test-repo', commit: 'abc1234', functions: [fnWithPreamble, fnB] }),
+        'utf8'
+      );
+
+      const repoId = '6a5a506029d58c7241f1fd90';
+      // Build the saved documents through the real schema, as replaceForRepo's
+      // insertMany does, so a dropped `preamble` path shows up here.
+      const persist = (fn: ExtractedFunction, id: string) =>
+        ({ ...new FunctionModel({ ...fn, repoId }).toObject(), _id: new mongoose.Types.ObjectId(id) });
+      const docA = persist(fnWithPreamble, '64a000000000000000000001');
+      const docB = persist(fnB, '64a000000000000000000002');
+
+      const repoRepository = {
+        upsertSnapshot: vi.fn().mockResolvedValue({ _id: { toString: () => repoId }, embedVersion: 'v2' }),
+        update: vi.fn().mockResolvedValue(undefined),
+        saveStats: vi.fn().mockResolvedValue(undefined),
+      };
+      const functionRepository = {
+        findCachedDerivations: vi.fn().mockResolvedValue([]),
+        replaceForRepo: vi.fn().mockResolvedValue([docA, docB]),
+      };
+      const clusterRepository = {
+        replaceForRepo: vi.fn().mockImplementation((_rId: string, docs: Partial<ICluster>[]) => Promise.resolve(docs)),
+      };
+      const fingerprintService = {
+        fingerprintAll: vi.fn().mockResolvedValue({
+          byHash: new Map([
+            [HASH_A, { domain: 'math', inputs: [], outputs: [] }],
+            [HASH_B, { domain: 'math', inputs: [], outputs: [] }],
+          ]),
+          apiCalls: 0,
+          reusedFromCache: 2,
+          failed: 0,
+        }),
+      };
+      const identicalVector = new Array(1536).fill(0.1);
+      const embeddingService = {
+        embedAll: vi.fn().mockResolvedValue({
+          byHash: new Map([
+            [HASH_A, identicalVector],
+            [HASH_B, identicalVector],
+          ]),
+          embedded: 0,
+          reusedFromCache: 2,
+        }),
+      };
+      const adjudicateService = {
+        adjudicateAll: vi.fn().mockResolvedValue({
+          clusters: [
+            {
+              memberIds: [docA._id.toString(), docB._id.toString()],
+              canonicalId: docA._id.toString(),
+              behaviorSummary: 'test identical functions',
+              domain: 'math',
+              differences: [],
+              disagreementRisk: 'none',
+              confidence: 0.95,
+              probeInputs: ['[1]'],
+            },
+          ],
+          rejected: 0,
+          failed: 0,
+        }),
+      };
+      const probeService = { probe: vi.fn().mockResolvedValue(undefined) };
+
+      const pipeline = new PipelineService({
+        repoRepository: repoRepository as never,
+        functionRepository: functionRepository as never,
+        clusterRepository: clusterRepository as never,
+        fingerprintService: fingerprintService as never,
+        embeddingService: embeddingService as never,
+        adjudicateService: adjudicateService as never,
+        probeService: probeService as never,
+      });
+
+      await pipeline.run({ owner: 'test-owner', name: 'test-repo', cacheDir: tempDir });
+
+      expect(probeService.probe).toHaveBeenCalled();
+      const probedMembers = probeService.probe.mock.calls[0][0] as Array<{ id: string; preamble?: string }>;
+      const probedA = probedMembers.find((m) => m.id === docA._id.toString());
+      expect(probedA?.preamble).toBe(PREAMBLE);
     } finally {
       await rm(tempDir, { recursive: true, force: true });
     }

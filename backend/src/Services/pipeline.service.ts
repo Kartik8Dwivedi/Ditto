@@ -9,6 +9,7 @@ import FingerprintService from './fingerprint.service.js';
 import EmbeddingService, { EMBED_VERSION } from './embedding.service.js';
 import AdjudicateService, { type AdjudicationMember } from './adjudicate.service.js';
 import ProbeService from './probe.service.js';
+import { toProbeMember } from './probe-member.js';
 import { findCandidateClusters, type ClusterableFunction } from './cluster.service.js';
 import { computeRepoStats, type StatsCluster } from './stats.service.js';
 import { RepoRepository, FunctionRepository, ClusterRepository } from '../Repository/index.js';
@@ -345,14 +346,7 @@ class PipelineService {
               evalResult.reasons.length > 0 ? evalResult.reasons.join('; ') : undefined;
           }
 
-          const members = memberDocs.map((doc) => {
-            return {
-              id: doc._id.toString(),
-              body: doc?.body ?? '',
-              isPure: doc?.isPure ?? false,
-              language: (doc?.language as 'ts' | 'python' | undefined) ?? 'ts',
-            };
-          });
+          const members = memberDocs.map((doc) => toProbeMember(doc, doc._id.toString()));
 
           const divergence = await this.probeService.probe(members, cluster.probeInputs);
 

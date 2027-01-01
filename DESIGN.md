@@ -76,6 +76,13 @@ recorded as "threw." `executed: true` is set only after real code really ran. Ea
 also gets **its own context**, so no shared mutable global state can make execution order
 change a result.
 
+### Decision: the preamble is stored with the function; older rows need a re-index
+The same-file preamble is persisted on each function document and passed to the prober by
+`toProbeMember`. Rows saved before this change have no stored preamble. There is no automatic
+migration: until a repo is re-indexed, probe calls that read those rows get no preamble, so a
+pure function that reads a same-file constant can record a `ReferenceError`. Re-indexing the
+affected repo writes the field.
+
 ### Decision: compare on the full serialisation, key errors by *type*
 Outputs are canonically serialised (object keys sorted, so `{a,b}` and `{b,a}` agree) and the
 comparison key is built from the **full** serialisation even when the display value is
