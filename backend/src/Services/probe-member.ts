@@ -12,8 +12,8 @@ export function toProbeMember(
 ): ProbeMember & Required<Pick<ProbeMember, 'language'>> {
   return {
     id,
-    body: fn.body,
-    isPure: fn.isPure,
+    body: fn.body ?? '',
+    isPure: fn.isPure ?? false,
     language: fn.language ?? 'ts',
     preamble: fn.preamble,
   };
