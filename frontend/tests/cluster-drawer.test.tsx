@@ -1,20 +1,21 @@
+import { useState } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ClusterDrawer } from '@/components/cluster/cluster-drawer';
 import { fetchCluster } from '@/services/ditto.api';
-import { useClusterDrawer } from '@/stores/cluster.store';
 
 vi.mock('@/services/ditto.api', () => ({ fetchCluster: vi.fn() }));
 
 /** The page behind the drawer: the control that opens it, and one it must keep focus away from. */
 function Page() {
+  const [clusterId, setClusterId] = useState<string | null>(null);
   return (
     <>
-      <button type="button" onClick={() => useClusterDrawer.getState().openCluster('c1')}>
+      <button type="button" onClick={() => setClusterId('c1')}>
         Open cluster
       </button>
       <button type="button">Behind the drawer</button>
-      <ClusterDrawer />
+      <ClusterDrawer clusterId={clusterId} onClose={() => setClusterId(null)} />
     </>
   );
 }
@@ -61,7 +62,6 @@ describe('ClusterDrawer', () => {
   });
 
   afterEach(() => {
-    act(() => useClusterDrawer.getState().closeCluster());
     document.body.style.overflow = '';
     vi.restoreAllMocks();
   });
