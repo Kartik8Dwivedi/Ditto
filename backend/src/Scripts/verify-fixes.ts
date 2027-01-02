@@ -92,6 +92,12 @@ const main = async (): Promise<void> => {
       .filter((fn) => embeddings.has(fn.bodyHash))
       .map((fn) => ({
         id: fn._id.toString(),
+        source: {
+          file: fn.file,
+          startLine: fn.startLine,
+          bodyHash: fn.bodyHash,
+          name: fn.name,
+        },
         embedding: embeddings.get(fn.bodyHash)!,
         arity: fn.params.length,
         isPure: fn.isPure,

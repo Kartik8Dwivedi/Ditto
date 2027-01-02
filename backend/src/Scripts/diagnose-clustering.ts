@@ -62,6 +62,12 @@ const main = async (): Promise<void> => {
 
     const clusterable: ClusterableFunction[] = embedded.map((fn) => ({
       id: fn._id.toString(),
+      source: {
+        file: fn.file,
+        startLine: fn.startLine,
+        bodyHash: fn.bodyHash,
+        name: fn.name,
+      },
       embedding: fn.embedding!,
       arity: fn.params.length,
       isPure: fn.isPure,
