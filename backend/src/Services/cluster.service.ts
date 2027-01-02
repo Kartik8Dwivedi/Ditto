@@ -94,8 +94,28 @@ export interface ClusterableFunction {
   outputs: string[];
   /** Repo-relative path, used to prioritise cross-module clusters. Optional. */
   file?: string;
+  /** Source identity for tie-breaking, independent of the optional module priority above. */
+  source?: { file: string; startLine: number; bodyHash: string; name: string };
   language: 'ts' | 'python';
 }
+
+// Follow the indexer's file/line order with a fixed locale. Distinct paths can collate
+// equally, so compare their exact spelling before moving on to the line number.
+const fileOrder = new Intl.Collator('en-US');
+const compareText = (a = '', b = ''): number => (a < b ? -1 : a > b ? 1 : 0);
+
+const compareSource = (a: ClusterableFunction, b: ClusterableFunction): number => {
+  const fileA = a.source?.file ?? a.file ?? '';
+  const fileB = b.source?.file ?? b.file ?? '';
+  return (
+    fileOrder.compare(fileA, fileB) ||
+    compareText(fileA, fileB) ||
+    (a.source?.startLine ?? 0) - (b.source?.startLine ?? 0) ||
+    compareText(a.source?.bodyHash, b.source?.bodyHash) ||
+    compareText(a.source?.name, b.source?.name) ||
+    compareText(a.id, b.id)
+  );
+};
 
 export interface CandidateCluster {
   memberIds: string[];
@@ -353,8 +373,8 @@ const averageLinkage = (
             })()
           : candidate.score;
 
-      // Candidates are visited in the original group order; >= preserves the
-      // baseline's deterministic last-pair-wins rule for exact score ties.
+      // A merged group keeps its earliest source slot. On exact ties the last
+      // pair in that canonical order wins, including at the threshold.
       if (score >= bestDirectScore) {
         bestDirectScore = score;
         bestI = candidate.i;
@@ -435,6 +455,9 @@ export const findCandidateClusters = (
     return [];
   }
 
+  // Sort the filtered copy once. This fixes the merge scan, summation order and
+  // equal-priority candidates at the cap without sorting inside the pair loop.
+  usable.sort(compareSource);
   const prepared = usable.map(prepareFunction);
   const vectors = usable.map((fn) => normalise(fn.embedding));
 

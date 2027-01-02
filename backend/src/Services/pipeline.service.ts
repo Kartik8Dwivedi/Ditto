@@ -129,6 +129,12 @@ const unwrapCacheFile = (
 
 const toClusterable = (doc: HydratedDocument<IFunction>): ClusterableFunction => ({
   id: doc._id.toString(),
+  source: {
+    file: doc.file,
+    startLine: doc.startLine,
+    bodyHash: doc.bodyHash,
+    name: doc.name,
+  },
   embedding: doc.embedding ?? [],
   arity: doc.params.length,
   isPure: doc.isPure,
