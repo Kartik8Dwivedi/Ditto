@@ -6,7 +6,6 @@ import type { ClusterDetail } from '@/types/ditto';
 import { cn } from '@/lib/utils';
 import { verdictFor } from '@/lib/cluster-verdict';
 import { fetchCluster } from '@/services/ditto.api';
-import { useClusterDrawer } from '@/stores/cluster.store';
 import { Badge } from '@/components/ui/badge';
 import { ConfidenceMeter } from './confidence-meter';
 import { DivergenceTable } from './divergence-table';
@@ -15,9 +14,15 @@ import { ImplementationCard } from './implementation-card';
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-export function ClusterDrawer({ threshold }: { threshold?: number } = {}) {
-  const clusterId = useClusterDrawer((s) => s.openClusterId);
-  const close = useClusterDrawer((s) => s.closeCluster);
+export function ClusterDrawer({
+  clusterId,
+  onClose: close,
+  threshold,
+}: {
+  clusterId: string | null;
+  onClose: () => void;
+  threshold?: number;
+}) {
   const dialogRef = useRef<HTMLElement | null>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
 

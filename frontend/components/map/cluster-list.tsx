@@ -5,7 +5,7 @@ import type { ClusterSummary } from '@/types/ditto';
 import { cn } from '@/lib/utils';
 import { clusterLanguages } from '@/lib/cluster-languages';
 import { verdictFor } from '@/lib/cluster-verdict';
-import { useClusterDrawer } from '@/stores/cluster.store';
+import { useClusterUrlSync } from '@/hooks/use-cluster-url-sync';
 import { Badge } from '@/components/ui/badge';
 import { ClusterDrawer } from '@/components/cluster/cluster-drawer';
 import { sortByRisk } from '@/lib/mocks/derive';
@@ -14,6 +14,7 @@ import { ClusterToolbar, SortOption } from './cluster-toolbar';
 
 function ClusterRow({
   cluster,
+  openCluster,
   index,
   tabIndex,
   onKeyDown,
@@ -22,6 +23,7 @@ function ClusterRow({
   threshold,
 }: {
   cluster: ClusterSummary;
+  openCluster: (id: string) => void;
   index: number;
   tabIndex: number;
   onKeyDown: (e: React.KeyboardEvent<HTMLButtonElement>, index: number) => void;
@@ -29,7 +31,6 @@ function ClusterRow({
   buttonRef: (el: HTMLButtonElement | null) => void;
   threshold?: number;
 }) {
-  const openCluster = useClusterDrawer((s) => s.openCluster);
   const verdict = verdictFor(cluster, threshold);
   const soft = !verdict.isHardClaim;
   const languages = clusterLanguages(cluster);
@@ -119,6 +120,7 @@ export function ClusterList({
   clusters: ClusterSummary[];
   threshold?: number;
 }) {
+  const { clusterId, openCluster, closeCluster } = useClusterUrlSync();
   const [search, setSearch] = useState('');
   const [selectedVerdict, setSelectedVerdict] = useState<string>('all');
   const [provenOnly, setProvenOnly] = useState(false);
@@ -242,6 +244,7 @@ export function ClusterList({
             <ClusterRow
               key={cluster.id}
               cluster={cluster}
+              openCluster={openCluster}
               index={index}
               tabIndex={safeFocusedIndex === index ? 0 : -1}
               onKeyDown={handleRowKeyDown}
@@ -270,7 +273,7 @@ export function ClusterList({
         )}
       </div>
 
-      <ClusterDrawer threshold={threshold} />
+      <ClusterDrawer clusterId={clusterId} onClose={closeCluster} threshold={threshold} />
     </>
   );
 }

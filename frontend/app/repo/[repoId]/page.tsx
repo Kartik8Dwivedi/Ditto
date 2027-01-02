@@ -1,3 +1,4 @@
+import { Suspense } from 'react';
 import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
 import { DittoApiError, fetchRepo } from '@/services/ditto.api';
@@ -98,7 +99,9 @@ export default async function RepoPage(props: PageProps<'/repo/[repoId]'>) {
                 Sorted by risk · Click row for verification proof
               </p>
             </div>
-            <ClusterList clusters={clusters} threshold={stats.confidenceThreshold} />
+            <Suspense fallback={null}>
+              <ClusterList clusters={clusters} threshold={stats.confidenceThreshold} />
+            </Suspense>
           </section>
         </main>
       </div>
